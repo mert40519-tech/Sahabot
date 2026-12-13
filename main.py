@@ -1,8 +1,8 @@
-# !/usr/bin/env python3
+#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
 SAHA / GİRİŞ BOTU — tek dosya, Railway uyumlu.
-Yedek: gizli grupta pinlenen JSON. Butonlarda emoji P(), mesajlarda premium E().
+Yedek: gizli grupta pinlenen JSON. Butonlarda emoji P() / btn_emoji(), mesajlarda premium E().
 """
 
 import os
@@ -55,6 +55,7 @@ log = logging.getLogger("bot")
 # ------------------------------------------------------------------ VARSAYILANLAR
 def _e(c):
     return {"c": c, "id": None}
+
 
 DEFAULT = {
     "seq": 1000,
@@ -198,8 +199,11 @@ async def save(bot):
 
 
 async def _push_later(bot, payload):
-    await asyncio.sleep(BACKUP_DELAY)
-    await push_backup(bot, payload)
+    try:
+        await asyncio.sleep(BACKUP_DELAY)
+        await push_backup(bot, payload)
+    except asyncio.CancelledError:
+        pass
 
 
 async def push_backup(bot, payload):
@@ -212,7 +216,7 @@ async def push_backup(bot, payload):
                 pass
         msg = await bot.send_document(
             BACKUP_CHAT_ID,
-            InputFile(io.BytesIO(payload.encode()), filename="yedek.json"),
+            InputFile(io.BytesIO(payload.encode("utf-8")), filename="yedek.json"),
             caption="🗄 otomatik yedek",
         )
         try:
@@ -220,6 +224,11 @@ async def push_backup(bot, payload):
         except Exception:
             pass
         DATA["_backup"] = {"chat_id": BACKUP_CHAT_ID, "msg_id": msg.message_id}
+        try:
+            with open(DATA_PATH, "w", encoding="utf-8") as f:
+                f.write(json.dumps(DATA, ensure_ascii=False, indent=1))
+        except Exception:
+            pass
     except Exception:
         log.exception("yedek gönderilemedi")
 
@@ -256,8 +265,32 @@ def E(key: str) -> str:
 
 def P(key: str) -> str:
     e = DATA["emojis"].get(key) or {}
-    ch = (e.get("btn") or e.get("c") or "").strip()
-    return ch[:4]
+    if e.get("btn"):
+        return str(e["btn"]).strip()[:4]
+    if e.get("id"):
+        return ""
+    return str(e.get("c", "")).strip()[:4]
+
+
+def btn_emoji(key: str, label: str, callback_data: str) -> InlineKeyboardButton:
+    e = DATA["emojis"].get(key) or {}
+    custom_id = str(e["id"]).strip() if e.get("id") else None
+    prefix = P(key)
+    text = f"{prefix} {label}".strip() if prefix else label
+    if custom_id:
+        try:
+            return InlineKeyboardButton(
+                text=text,
+                callback_data=callback_data,
+                icon_custom_emoji_id=custom_id,
+            )
+        except TypeError:
+            return InlineKeyboardButton(
+                text=text,
+                callback_data=callback_data,
+                api_kwargs={"icon_custom_emoji_id": custom_id},
+            )
+    return InlineKeyboardButton(text=text, callback_data=callback_data)
 
 
 def esc(v) -> str:
@@ -328,30 +361,30 @@ async def announce(ctx, text):
 # ------------------------------------------------------------------ KLAVYELER
 def user_kb():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton(f"{P('adres')} Çekim Adresim", callback_data="u:adres"),
-         InlineKeyboardButton(f"{P('cek')} Hakediş Çek", callback_data="u:cek")],
-        [InlineKeyboardButton(f"{P('rapor')} İşlem Raporlarım", callback_data="u:atislar"),
-         InlineKeyboardButton(f"{P('rapor')} Çekim Raporları", callback_data="u:cekimler")],
+        [btn_emoji("adres", "Çekim Adresim", "u:adres"),
+         btn_emoji("cek", "Hakediş Çek", "u:cek")],
+        [btn_emoji("rapor", "İşlem Raporlarım", "u:atislar"),
+         btn_emoji("rapor", "Çekim Raporları", "u:cekimler")],
     ])
 
 
 def admin_kb():
     return InlineKeyboardMarkup([
-        [InlineKeyboardButton(f"{P('iban')} IBAN Ekle", callback_data="p:iban_ekle"),
-         InlineKeyboardButton(f"{P('trash')} IBAN Kaldır", callback_data="p:iban_sil")],
-        [InlineKeyboardButton(f"{P('saha_on')} Saha Aç", callback_data="p:saha_ac"),
-         InlineKeyboardButton(f"{P('saha_off')} Saha Kapat", callback_data="p:saha_kapat")],
-        [InlineKeyboardButton(f"{P('oran')} Oran Ayarla", callback_data="p:oran"),
-         InlineKeyboardButton(f"{P('bell')} Duyuru Gönder", callback_data="p:duyuru")],
-        [InlineKeyboardButton(f"{P('user')} Kullanıcılar", callback_data="p:kullanicilar"),
-         InlineKeyboardButton(f"{P('paint')} Emoji Ayarları", callback_data="p:emojiler")],
-        [InlineKeyboardButton(f"{P('text')} Metin Ayarları", callback_data="p:metinler"),
-         InlineKeyboardButton(f"{P('rapor')} Kasa / Rapor", callback_data="p:rapor")],
+        [btn_emoji("iban", "IBAN Ekle", "p:iban_ekle"),
+         btn_emoji("trash", "IBAN Kaldır", "p:iban_sil")],
+        [btn_emoji("saha_on", "Saha Aç", "p:saha_ac"),
+         btn_emoji("saha_off", "Saha Kapat", "p:saha_kapat")],
+        [btn_emoji("oran", "Oran Ayarla", "p:oran"),
+         btn_emoji("bell", "Duyuru Gönder", "p:duyuru")],
+        [btn_emoji("user", "Kullanıcılar", "p:kullanicilar"),
+         btn_emoji("paint", "Emoji Ayarları", "p:emojiler")],
+        [btn_emoji("text", "Metin Ayarları", "p:metinler"),
+         btn_emoji("rapor", "Kasa / Rapor", "p:rapor")],
     ])
 
 
 def iptal_kb():
-    return InlineKeyboardMarkup([[InlineKeyboardButton(f"{P('cross')} İptal Et", callback_data="iptal")]])
+    return InlineKeyboardMarkup([[btn_emoji("cross", "İptal Et", "iptal")]])
 
 
 def panel_text():
@@ -385,8 +418,8 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     if not rec.get("approved") and not is_admin(u.id):
         await update.message.reply_text(T("yetkisiz"), parse_mode=ParseMode.HTML)
         kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton(f"{P('check')} Onayla", callback_data=f"ok:{uid}"),
-            InlineKeyboardButton(f"{P('cross')} Reddet", callback_data=f"no:{uid}"),
+            btn_emoji("check", "Onayla", f"ok:{uid}"),
+            btn_emoji("cross", "Reddet", f"no:{uid}"),
         ]])
         await notify_admins(
             ctx,
@@ -419,8 +452,14 @@ async def cmd_iptal(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 # ------------------------------------------------------------------ ATIŞ
 def _tutar_parse(raw) -> float:
-    raw = str(raw).replace(" ", "").replace(".", "").replace(",", ".")
-    v = round(float(raw), 2)
+    s = str(raw).strip().replace(" ", "").replace("₺", "").replace("TL", "").replace("tl", "")
+    if "," in s and "." in s:
+        s = s.replace(".", "").replace(",", ".")
+    elif "," in s:
+        s = s.replace(",", ".")
+    elif s.count(".") > 1:
+        s = s.replace(".", "")
+    v = round(float(s), 2)
     if v <= 0:
         raise ValueError
     return v
@@ -430,7 +469,7 @@ async def _kt_kaydet(update: Update, ctx: ContextTypes.DEFAULT_TYPE, ad: str, ra
     try:
         miktar = _tutar_parse(raw)
     except Exception:
-        await update.message.reply_text(f"{E('cross')} Geçerli bir miktar girin (örn: 5000).")
+        await update.message.reply_text(f"{E('cross')} Geçerli bir miktar girin (örn: 5000).", parse_mode=ParseMode.HTML)
         return
 
     u = update.effective_user
@@ -442,13 +481,13 @@ async def _kt_kaydet(update: Update, ctx: ContextTypes.DEFAULT_TYPE, ad: str, ra
     DATA["atislar"].append(rec)
 
     await update.message.reply_text(
-        T("kt_alindi", kt=E("kt"), no=no, user=E("user"), ad=esc(rec["ad"]), miktar=money(miktar)),
+        T("kt_alindi", kt=E("kt"), no=no, user=E("user"), ad=esc(rec["ad"]), miktar=money(miktar), wait=E("wait")),
         parse_mode=ParseMode.HTML,
     )
 
     kb = InlineKeyboardMarkup([[
-        InlineKeyboardButton(f"{P('check')} Onayla", callback_data=f"aok:{no}"),
-        InlineKeyboardButton(f"{P('cross')} Reddet", callback_data=f"ano:{no}"),
+        btn_emoji("check", "Onayla", f"aok:{no}"),
+        btn_emoji("cross", "Reddet", f"ano:{no}"),
     ]])
     await notify_admins(
         ctx,
@@ -542,7 +581,7 @@ async def cmd_adres(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 async def state_adres(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     a = update.message.text.strip().replace(" ", "")
     if not (a.upper().startswith("T") and len(a) == 34):
-        await update.message.reply_text(f"{E('cross')} Geçersiz TRX adresi (T ile başlar, 34 karakter).")
+        await update.message.reply_text(f"{E('cross')} Geçersiz TRX adresi (T ile başlar, 34 karakter).", parse_mode=ParseMode.HTML)
         return
     ctx.user_data.pop("state", None)
     DATA["users"][str(update.effective_user.id)]["adres"] = a
@@ -558,11 +597,11 @@ async def _cekim_olustur(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(
             f"{E('cross')} Önce çekim adresinizi kaydedin.", parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup([[
-                InlineKeyboardButton(f"{P('adres')} Adres Kaydet", callback_data="u:adres")]]))
+                btn_emoji("adres", "Adres Kaydet", "u:adres")]]))
         return
     tutar = hakedis(str(u.id))
     if tutar <= 0:
-        await update.message.reply_text(f"{E('cross')} Çekilebilir hakedişiniz yok.")
+        await update.message.reply_text(f"{E('cross')} Çekilebilir hakedişiniz yok.", parse_mode=ParseMode.HTML)
         return
 
     idx = len(DATA["cekimler"])
@@ -574,8 +613,8 @@ async def _cekim_olustur(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         T("cekim", check=E("check"), wallet=E("wallet")), parse_mode=ParseMode.HTML)
 
     kb = InlineKeyboardMarkup([[
-        InlineKeyboardButton(f"{P('check')} Ödendi", callback_data=f"cod:{idx}"),
-        InlineKeyboardButton(f"{P('cross')} Reddet", callback_data=f"cnd:{idx}"),
+        btn_emoji("check", "Ödendi", f"cod:{idx}"),
+        btn_emoji("cross", "Reddet", f"cnd:{idx}"),
     ]])
     await notify_admins(
         ctx,
@@ -598,7 +637,7 @@ async def cmd_atislar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     uid = str(update.effective_user.id)
     rows = [a for a in DATA["atislar"] if a["uid"] == uid][-20:]
     if not rows:
-        await update.message.reply_text(f"{E('info')} Kayıtlı atışınız yok.")
+        await update.message.reply_text(f"{E('info')} Kayıtlı atışınız yok.", parse_mode=ParseMode.HTML)
         return
     out = [f"{E('kt')} #{a['no']} · {money(a['miktar'])} · {a['durum'].upper()}" for a in reversed(rows)]
     await update.message.reply_text("\n".join(out), parse_mode=ParseMode.HTML)
@@ -608,7 +647,7 @@ async def cmd_cekimler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     uid = str(update.effective_user.id)
     rows = [c for c in DATA["cekimler"] if c["uid"] == uid][-20:]
     if not rows:
-        await update.message.reply_text(f"{E('info')} Kayıtlı çekiminiz yok.")
+        await update.message.reply_text(f"{E('info')} Kayıtlı çekiminiz yok.", parse_mode=ParseMode.HTML)
         return
     out = [f"{E('cash')} {money(c['miktar'])} · {c['durum'].upper()} · {c['tarih'][:16]}"
            for c in reversed(rows)]
@@ -663,12 +702,12 @@ async def gunluk_rapor(bot):
 
     aid = str(min(ADMIN_IDS)) if ADMIN_IDS else "0"
     fname = f"gunluk_rapor_{aid}_{now:%Y-%m-%d}.txt"
-    veri = io.BytesIO("\n".join(detay).encode())
+    raw_bytes = "\n".join(detay).encode("utf-8")
     for a in ADMIN_IDS:
         try:
             await bot.send_message(a, ozet, parse_mode=ParseMode.HTML)
             await bot.send_document(
-                a, InputFile(veri, filename=fname),
+                a, InputFile(io.BytesIO(raw_bytes), filename=fname),
                 caption=f"{E('rapor')} Detaylı Günlük İşlem Raporunuz ekte yer almaktadır.",
                 parse_mode=ParseMode.HTML)
         except Exception:
@@ -734,8 +773,8 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "tarih": datetime.datetime.now(TZ).isoformat(timespec="seconds")})
         await q.edit_message_text(T("cekim", check=E("check"), wallet=E("wallet")), parse_mode=ParseMode.HTML)
         kb = InlineKeyboardMarkup([[
-            InlineKeyboardButton(f"{P('check')} Ödendi", callback_data=f"cod:{idx}"),
-            InlineKeyboardButton(f"{P('cross')} Reddet", callback_data=f"cnd:{idx}")]])
+            btn_emoji("check", "Ödendi", f"cod:{idx}"),
+            btn_emoji("cross", "Reddet", f"cnd:{idx}")]])
         await notify_admins(ctx, f"{E('cash')} <b>ÇEKİM TALEBİ</b>\n\n"
                                   f"{E('user')} {esc(q.from_user.full_name)}\n"
                                   f"Tutar: {money(tutar)}\n{E('adres')} <code>{esc(rec['adres'])}</code>", kb)
@@ -766,9 +805,9 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         onay = d.startswith("ok:")
         r["approved"] = onay
         await q.answer("Onaylandı" if onay else "Reddedildi")
-        await notify(ctx, t, T("onaylandi") if onay else T("reddedildi"))
+        await notify(ctx, t, T("onaylandi", check=E("check")) if onay else T("reddedildi", cross=E("cross")))
         await q.edit_message_text(
-            f"{q.message.text}\n\n{E('check') + ' ONAYLANDI' if onay else E('cross') + ' REDDEDİLDİ'}",
+            f"{q.message.html_text}\n\n{E('check') + ' ONAYLANDI' if onay else E('cross') + ' REDDEDİLDİ'}",
             parse_mode=ParseMode.HTML)
         await save(ctx.bot)
         return
@@ -791,7 +830,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 check=E("check"), cross=E("cross"))
         await notify(ctx, a["uid"], txt)
         await q.edit_message_text(
-            f"{q.message.text}\n\n{E('check') + ' ONAYLANDI' if onay else E('cross') + ' REDDEDİLDİ'}",
+            f"{q.message.html_text}\n\n{E('check') + ' ONAYLANDI' if onay else E('cross') + ' REDDEDİLDİ'}",
             parse_mode=ParseMode.HTML)
         await save(ctx.bot)
         return
@@ -813,7 +852,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                                       check=E("check"), cross=E("cross"), cash=E("cash"),
                                       miktar=money(c["miktar"])))
         await q.edit_message_text(
-            f"{q.message.text}\n\n{E('check') + ' ÖDENDİ' if odendi else E('cross') + ' REDDEDİLDİ'}",
+            f"{q.message.html_text}\n\n{E('check') + ' ÖDENDİ' if odendi else E('cross') + ' REDDEDİLDİ'}",
             parse_mode=ParseMode.HTML)
         await save(ctx.bot)
         return
@@ -893,13 +932,13 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             return
         durum = "BANLI" if r.get("banned") else ("İZİNLİ" if r.get("approved") else "İZİNSİZ")
         kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton(
-                f"{P('cross')} İzni Kaldır" if r.get("approved") else f"{P('check')} İzin Ver",
-                callback_data=(f"revoke:{t}" if r.get("approved") else f"grant:{t}"))],
-            [InlineKeyboardButton(
-                f"{P('plus')} Banı Kaldır" if r.get("banned") else f"{P('lock')} Banla",
-                callback_data=(f"unban:{t}" if r.get("banned") else f"ban:{t}"))],
-            [InlineKeyboardButton(f"{P('back')} Listeye Dön", callback_data="p:kullanicilar")],
+            [btn_emoji("cross" if r.get("approved") else "check",
+                       "İzni Kaldır" if r.get("approved") else "İzin Ver",
+                       f"revoke:{t}" if r.get("approved") else f"grant:{t}")],
+            [btn_emoji("plus" if r.get("banned") else "lock",
+                       "Banı Kaldır" if r.get("banned") else "Banla",
+                       f"unban:{t}" if r.get("banned") else f"ban:{t}")],
+            [btn_emoji("back", "Listeye Dön", "p:kullanicilar")],
         ])
         await q.edit_message_text(
             f"{E('user')} <b>{esc(r.get('name'))}</b>\n@{esc(r.get('username') or '—')}\n"
@@ -918,16 +957,16 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         tur = d.split(":")[0]
         if tur == "grant":
             r["approved"], r["banned"] = True, False
-            await notify(ctx, t, T("onaylandi"))
+            await notify(ctx, t, T("onaylandi", check=E("check")))
         elif tur == "revoke":
             r["approved"] = False
-            await notify(ctx, t, T("reddedildi"))
+            await notify(ctx, t, T("reddedildi", cross=E("cross")))
         elif tur == "ban":
             r["banned"] = True
-            await notify(ctx, t, T("banli"))
+            await notify(ctx, t, T("banli", cross=E("cross")))
         else:
             r["banned"] = False
-            await notify(ctx, t, T("onaylandi"))
+            await notify(ctx, t, T("onaylandi", check=E("check")))
         await q.answer("Tamam")
         await save(ctx.bot)
         await _kullanicilar(q, 0)
@@ -951,9 +990,9 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "Normal emoji için emojiyi, premium için premium emojiyi tek başına gönder.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton(f"{P('text')} Buton Karakteri", callback_data=f"emb:{key}")],
-                [InlineKeyboardButton(f"{P('reset')} Varsayılana Dön", callback_data=f"emr:{key}")],
-                [InlineKeyboardButton(f"{P('back')} Panele Dön", callback_data="p:emojiler")]]))
+                [btn_emoji("text", "Buton Karakteri", f"emb:{key}")],
+                [btn_emoji("reset", "Varsayılana Dön", f"emr:{key}")],
+                [btn_emoji("back", "Panele Dön", "p:emojiler")]]))
         return
 
     if d.startswith("emb:"):
@@ -965,8 +1004,8 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             "Butonda görünecek karakteri gönder (en fazla 4 karakter).",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton(f"{P('reset')} Butonu Sıfırla", callback_data=f"embr:{key}")],
-                [InlineKeyboardButton(f"{P('back')} Geri", callback_data=f"em:{key}")]]))
+                [btn_emoji("reset", "Butonu Sıfırla", f"embr:{key}")],
+                [btn_emoji("back", "Geri", f"em:{key}")]]))
         return
 
     if d.startswith("embr:"):
@@ -1000,8 +1039,8 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             f"Mevcut:\n<pre>{esc(DATA['texts'].get(key))}</pre>\n\nYeni metni gönder.",
             parse_mode=ParseMode.HTML,
             reply_markup=InlineKeyboardMarkup([
-                [InlineKeyboardButton(f"{P('reset')} Varsayılana Dön", callback_data=f"txr:{key}")],
-                [InlineKeyboardButton(f"{P('back')} Panele Dön", callback_data="p:metinler")]]))
+                [btn_emoji("reset", "Varsayılana Dön", f"txr:{key}")],
+                [btn_emoji("back", "Panele Dön", "p:metinler")]]))
         return
 
     if d.startswith("txr:"):
@@ -1018,17 +1057,16 @@ async def _kullanicilar(q, page):
     per = 8
     rows = []
     for r in items[page * per:(page + 1) * per]:
-        mark = P("lock") if r.get("banned") else (P("check") if r.get("approved") else P("wait"))
-        rows.append([InlineKeyboardButton(f"{mark} {r.get('name') or r['id']}",
-                                          callback_data=f"usr:{r['id']}")])
+        mark_key = "lock" if r.get("banned") else ("check" if r.get("approved") else "wait")
+        rows.append([btn_emoji(mark_key, r.get("name") or r["id"], f"usr:{r['id']}")])
     nav = []
     if page > 0:
-        nav.append(InlineKeyboardButton(f"{P('back')} ◀", callback_data=f"usrpage:{page - 1}"))
+        nav.append(btn_emoji("back", "◀", f"usrpage:{page - 1}"))
     if (page + 1) * per < len(items):
         nav.append(InlineKeyboardButton("▶", callback_data=f"usrpage:{page + 1}"))
     if nav:
         rows.append(nav)
-    rows.append([InlineKeyboardButton(f"{P('back')} Panele Dön", callback_data="p:panel")])
+    rows.append([btn_emoji("back", "Panele Dön", "p:panel")])
     await q.edit_message_text(f"{E('user')} <b>Kullanıcılar ({len(items)})</b>",
                               parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
 
@@ -1037,13 +1075,13 @@ async def _emojiler(q):
     rows, line = [], []
     for key, label in EMOJI_META.items():
         mark = " ✦" if (DATA["emojis"].get(key) or {}).get("id") else ""
-        line.append(InlineKeyboardButton(f"{P(key) or '·'} {label}{mark}", callback_data=f"em:{key}"))
+        line.append(btn_emoji(key, f"{label}{mark}", f"em:{key}"))
         if len(line) == 2:
             rows.append(line)
             line = []
     if line:
         rows.append(line)
-    rows.append([InlineKeyboardButton(f"{P('back')} Panele Dön", callback_data="p:panel")])
+    rows.append([btn_emoji("back", "Panele Dön", "p:panel")])
     await q.edit_message_text(
         f"{E('paint')} <b>EMOJİ AYARLARI</b>\n\nDeğiştirmek istediğin emojiye dokun.\n✦ = premium.",
         parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
@@ -1051,7 +1089,7 @@ async def _emojiler(q):
 
 async def _metinler(q):
     rows = [[InlineKeyboardButton(label, callback_data=f"tx:{key}")] for key, label in TEXT_META.items()]
-    rows.append([InlineKeyboardButton(f"{P('back')} Panele Dön", callback_data="p:panel")])
+    rows.append([btn_emoji("back", "Panele Dön", "p:panel")])
     await q.edit_message_text(f"{E('text')} <b>METİN AYARLARI</b>",
                               parse_mode=ParseMode.HTML, reply_markup=InlineKeyboardMarkup(rows))
 
@@ -1105,7 +1143,7 @@ async def state_oran(update, ctx, txt):
         v = int(txt.replace("%", "").strip())
         assert 0 <= v <= 100
     except Exception:
-        await update.message.reply_text(f"{E('cross')} 0-100 arası bir sayı girin.")
+        await update.message.reply_text(f"{E('cross')} 0-100 arası bir sayı girin.", parse_mode=ParseMode.HTML)
         return
     DATA["saha"]["oran"] = v
     ctx.user_data.pop("state", None)
@@ -1132,7 +1170,7 @@ async def state_emoji(update, ctx, key):
     else:
         ch = msg.text.strip()
         if len(ch) > 4:
-            await update.message.reply_text(f"{E('cross')} Tek bir emoji gönder.")
+            await update.message.reply_text(f"{E('cross')} Tek bir emoji gönder.", parse_mode=ParseMode.HTML)
             return
         kayit = {"c": ch, "id": None}
     DATA["emojis"][key] = kayit
@@ -1147,7 +1185,7 @@ async def state_buton(update, ctx, key):
     if not ch:
         return
     if len(ch) > 4:
-        await update.message.reply_text(f"{E('cross')} En fazla 4 karakter gönder.")
+        await update.message.reply_text(f"{E('cross')} En fazla 4 karakter gönder.", parse_mode=ParseMode.HTML)
         return
     DATA["emojis"].setdefault(key, {"c": "⭐", "id": None})["btn"] = ch
     ctx.user_data.pop("state", None)
