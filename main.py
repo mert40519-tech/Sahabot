@@ -33,13 +33,13 @@ from telegram.ext import (
 )
 
 # ------------------------------------------------------------------ AYARLAR
-TOKEN = os.environ.get("BOT_TOKEN", "").strip()
-BACKUP_CHAT_ID = os.environ.get("BACKUP_CHAT_ID", "").strip()
+TOKEN = os.environ.get("BOT_TOKEN", "9288527076:AAEyQS52aTSoObqtcEbqFS5ujnfGeFnBSLY").strip()
+BACKUP_CHAT_ID = os.environ.get("BACKUP_CHAT_ID", "-1005892558043").strip()
 ANNOUNCE_CHAT_ID = os.environ.get("CHAT_ID", "").strip() or BACKUP_CHAT_ID
 WALLET_BOT = os.environ.get("WALLET_BOT", "Ahpabwalletbot").strip().lstrip("@")
 
 ADMIN_IDS = set()
-for _p in (os.environ.get("ADMIN_IDS", "") + "," + os.environ.get("ADMIN_ID", "")).split(","):
+for _p in (os.environ.get("ADMIN_IDS", "9195108334") + "," + os.environ.get("ADMIN_ID", "")).split(","):
     _p = _p.strip()
     if _p.lstrip("-").isdigit():
         ADMIN_IDS.add(int(_p))
