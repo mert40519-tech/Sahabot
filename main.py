@@ -223,6 +223,17 @@ def _normalize_data():
             DATA["texts"][k] = DEFAULT["texts"][k]
 
 
+def _apply_json_payload(raw_bytes: bytes):
+    global DATA
+    parsed = json.loads(bytes(raw_bytes).decode("utf-8"))
+    if not isinstance(parsed, dict):
+        raise ValueError("JSON kökü obje olmalıdır")
+    fresh = json.loads(json.dumps(DEFAULT))
+    _deep_merge(fresh, parsed)
+    DATA = fresh
+    _normalize_data()
+
+
 def load_local():
     global DATA
     DATA = json.loads(json.dumps(DEFAULT))
@@ -293,11 +304,7 @@ async def restore_from_backup(bot):
         if pm and pm.document:
             f = await pm.document.get_file()
             raw = await f.download_as_bytearray()
-            global DATA
-            fresh = json.loads(json.dumps(DEFAULT))
-            _deep_merge(fresh, json.loads(bytes(raw).decode("utf-8")))
-            DATA = fresh
-            _normalize_data()
+            _apply_json_payload(bytes(raw))
             DATA["_backup"] = {"chat_id": BACKUP_CHAT_ID, "msg_id": pm.message_id}
             log.info("yedekten geri yüklendi")
     except Exception:
@@ -617,6 +624,73 @@ async def cmd_iptal(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     ctx.user_data.pop("state", None)
     kb = admin_kb() if is_admin(uid) else ana_menu_btn(uid)
     await update.message.reply_text(f"{E('cross')} İşlem iptal edildi.", parse_mode=ParseMode.HTML, reply_markup=kb)
+
+# ------------------------------------------------------------------ YEDEK YÜKLEME
+async def _yedek_dosya_isle(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    doc = update.message.document if update.message else None
+    if not doc:
+        return
+    fname = (doc.file_name or "").lower()
+    if not fname.endswith(".json"):
+        await update.message.reply_text(
+            f"{E('cross')} Lütfen geçerli bir <code>.json</code> yedek dosyası gönderin.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=iptal_kb(update.effective_user.id),
+        )
+        return
+    try:
+        tg_file = await doc.get_file()
+        raw = await tg_file.download_as_bytearray()
+        _apply_json_payload(bytes(raw))
+    except Exception:
+        log.exception("yedek dosyası yüklenemedi")
+        await update.message.reply_text(
+            f"{E('cross')} Dosya okunamadı veya geçerli bir JSON değil.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=iptal_kb(update.effective_user.id),
+        )
+        return
+
+    ctx.user_data.pop("state", None)
+    await update.message.reply_text(
+        f"{E('check')} <b>Yedek Dosyası Yüklendi</b>\n"
+        f"━━━━━━━━━━━━━━━━━━━━\n"
+        f"{E('rapor')} <b>Dosya:</b> <code>{esc(doc.file_name or 'yedek.json')}</code>\n"
+        f"{E('user')} <b>Kullanıcı:</b> {len(DATA.get('users', {}))}\n"
+        f"{E('kt')} <b>Atış:</b> {len(DATA.get('atislar', []))}\n"
+        f"{E('cash')} <b>Çekim:</b> {len(DATA.get('cekimler', []))}",
+        parse_mode=ParseMode.HTML,
+        reply_markup=admin_kb(),
+    )
+    await save(ctx.bot)
+
+
+async def cmd_yedekyukle(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update.effective_user.id):
+        return
+    if update.message.reply_to_message and update.message.reply_to_message.document:
+        orig = update.message
+        update._effective_message = update.message.reply_to_message
+        try:
+            await _yedek_dosya_isle(update, ctx)
+            return
+        finally:
+            update._effective_message = orig
+    ctx.user_data["state"] = "yedek_yukle"
+    await update.message.reply_text(
+        f"{E('rapor')} Lütfen yüklemek istediğiniz <code>.json</code> yedek dosyasını gönderin:",
+        parse_mode=ParseMode.HTML,
+        reply_markup=iptal_kb(update.effective_user.id),
+    )
+
+
+async def on_document(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    if not update.effective_user or not is_admin(update.effective_user.id):
+        return
+    state = ctx.user_data.get("state")
+    fname = ((update.message.document.file_name if update.message and update.message.document else "") or "").lower()
+    if state == "yedek_yukle" or fname.endswith(".json"):
+        await _yedek_dosya_isle(update, ctx)
 
 # ------------------------------------------------------------------ ATIŞ
 def _tutar_parse(raw) -> float:
@@ -1485,6 +1559,12 @@ async def on_text(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await state_oran(update, ctx, txt)
     elif state == "duyuru":
         await state_duyuru(update, ctx, txt)
+    elif state == "yedek_yukle":
+        await update.message.reply_text(
+            f"{E('info')} Lütfen <code>.json</code> dosyasını belge (document) olarak gönderin.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=iptal_kb(update.effective_user.id),
+        )
     elif state.startswith("emoji:"):
         await state_emoji(update, ctx, state.split(":", 1)[1])
     elif state.startswith("buton:"):
@@ -1608,6 +1688,7 @@ def main():
 
     app.add_handler(CommandHandler("start", cmd_start))
     app.add_handler(CommandHandler("giris", cmd_giris))
+    app.add_handler(CommandHandler("yedekyukle", cmd_yedekyukle))
     app.add_handler(CommandHandler("izinver", cmd_izinver))
     app.add_handler(CommandHandler("izinkaldir", cmd_izinkaldir))
     app.add_handler(CommandHandler("kt", cmd_kt))
@@ -1620,6 +1701,7 @@ def main():
     app.add_handler(CommandHandler("rapor", cmd_rapor))
     app.add_handler(CommandHandler("iptal", cmd_iptal))
     app.add_handler(CallbackQueryHandler(on_callback))
+    app.add_handler(MessageHandler(filters.Document.ALL, on_document))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     app.add_error_handler(on_error)
 
