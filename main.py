@@ -33,13 +33,13 @@ from telegram.ext import (
 )
 
 # ------------------------------------------------------------------ AYARLAR
-TOKEN = os.environ.get("BOT_TOKEN", "9168047551:AAEkdh1tgCjGBEchA_DYhOs6Ix6EtVzn7n8").strip()
-BACKUP_CHAT_ID = os.environ.get("BACKUP_CHAT_ID", "-1005892558043").strip()
+TOKEN = os.environ.get("BOT_TOKEN", "").strip()
+BACKUP_CHAT_ID = os.environ.get("BACKUP_CHAT_ID", "").strip()
 ANNOUNCE_CHAT_ID = os.environ.get("CHAT_ID", "").strip() or BACKUP_CHAT_ID
-WALLET_BOT = os.environ.get("WALLET_BOT", "odeme").strip().lstrip("@")
+WALLET_BOT = os.environ.get("WALLET_BOT", "Ahpabwalletbot").strip().lstrip("@")
 
 ADMIN_IDS = set()
-for _p in (os.environ.get("ADMIN_IDS", "9195108334") + "," + os.environ.get("ADMIN_ID", "")).split(","):
+for _p in (os.environ.get("ADMIN_IDS", "") + "," + os.environ.get("ADMIN_ID", "")).split(","):
     _p = _p.strip()
     if _p.lstrip("-").isdigit():
         ADMIN_IDS.add(int(_p))
@@ -100,7 +100,7 @@ DEFAULT = {
             "{num} İşlem No: {islem_no}"
         ),
         "kt_onay": (
-            "{check} <b>PORTO — ATIŞ ONAYLANDI</b>\n\n"
+            "{check} <b>MATADOR — ATIŞ ONAYLANDI</b>\n\n"
             "{rapor} İşlem No: {islem_no}\n"
             "{cash} Atış Tutarı: {miktar}\n"
             "{oran} Komisyon: %{oran}\n"
@@ -109,7 +109,7 @@ DEFAULT = {
             "{kasa} Güncel Çekilebilir Kasa: {guncel_kasa}"
         ),
         "kt_red": (
-            "{cross} <b>PORTO — ATIŞ REDDEDİLDİ</b>\n\n"
+            "{cross} <b>MATADOR — ATIŞ REDDEDİLDİ</b>\n\n"
             "{rapor} İşlem No: {islem_no}\n"
             "{user} Alıcı: {ad}\n"
             "{cash} Atış Tutarı: {miktar}"
@@ -121,16 +121,16 @@ DEFAULT = {
             "{adres} <b>Çekim Adresi:</b> <code>{adres_no}</code>\n\n"
             "{wallet} Ödeme sürecine ilişkin bilgilendirme ve geri dönüşler "
             "@{wallet_bot} üzerinden sağlanacaktır.\n\n"
-            "<b>PORTO</b>"
+            "<b>MATADOR</b>"
         ),
         "saha_stop": (
-            "{off} <b>PORTO — SAHA DURUMU: STOP / BLOKE</b>\n"
+            "{off} <b>MATADOR — SAHA DURUMU: STOP / BLOKE</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "Lütfen yeni IBAN paylaşılana kadar <b>atış almayınız</b>.\n"
             "{iban} /iban komutu ile güncel IBAN kontrolü yapabilirsiniz."
         ),
         "iban_ok": (
-            "{iban} <b>PORTO — YENİ IBAN AKTİF</b>\n"
+            "{iban} <b>MATADOR — YENİ IBAN AKTİF</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "{user} <b>Ad Soyad:</b> {ad}\n"
             "{iban} <b>IBAN:</b> <code>{no}</code>\n"
@@ -146,21 +146,21 @@ DEFAULT = {
         "onaylandi": "{check} <b>İşlem izniniz onaylandı.</b> /start ile botu kullanmaya başlayabilirsiniz.",
         "reddedildi": "{cross} <b>Erişim talebiniz reddedildi.</b>",
         "banli": "{cross} <b>Bot erişiminiz kısıtlandı.</b>\n\nDetay için yöneticiyle iletişime geçiniz.",
-        "duyuru": "{bell} <b>PORTO — DUYURU</b>\n━━━━━━━━━━━━━━━━━━━━\n{metin}",
+        "duyuru": "{bell} <b>MATADOR — DUYURU</b>\n━━━━━━━━━━━━━━━━━━━━\n{metin}",
         "cekildi": (
-            "{check} <b>PORTO — ÇEKİM ONAYLANDI</b>\n"
+            "{check} <b>MATADOR — ÇEKİM ONAYLANDI</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "{cash} <b>Ödenen Tutar:</b> {miktar}\n"
             "{adres} <b>Çekim Adresi:</b> <code>{adres_no}</code>\n"
             "{kasa} <b>Güncel Kasa:</b> {kasa_tutar}\n\n"
-            "<b>PORTO</b>"
+            "<b>MATADOR</b>"
         ),
         "cekilmedi": (
-            "{cross} <b>PORTO — ÇEKİM REDDEDİLDİ</b>\n"
+            "{cross} <b>MATADOR — ÇEKİM REDDEDİLDİ</b>\n"
             "━━━━━━━━━━━━━━━━━━━━\n"
             "{cash} <b>Tutar:</b> {miktar}\n"
             "{kasa} <b>Güncel Kasa:</b> {kasa_tutar}\n\n"
-            "<b>PORTO</b>"
+            "<b>MATADOR</b>"
         ),
     },
     "users": {},
@@ -443,7 +443,7 @@ def _iban_kaldir_mesaji(sebep: str = "") -> str:
     sebep_str = (sebep or "").strip()
     satir = f"\n{E('info')} <b>Sebep:</b> {esc(sebep_str)}" if sebep_str else ""
     return (
-        f"{E('off')} <b>PORTO — IBAN KALDIRILDI (STOP)</b>\n"
+        f"{E('off')} <b>MATADOR — IBAN KALDIRILDI (STOP)</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━"
         f"{satir}\n"
         f"{E('cross')} Lütfen yeni IBAN eklenene kadar <b>atış almayınız</b>.\n"
@@ -524,7 +524,7 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         ]])
         await notify_admins(
             ctx,
-            f"{E('key')} <b>PORTO — YENİ ERİŞİM TALEBİ</b>\n"
+            f"{E('key')} <b>MATADOR — YENİ ERİŞİM TALEBİ</b>\n"
             f"━━━━━━━━━━━━━━━━━━━━\n"
             f"{E('user')} <b>Ad:</b> {esc(u.full_name)}\n"
             f"<b>Kullanıcı:</b> @{esc(u.username or '—')}\n"
@@ -680,7 +680,7 @@ async def _kt_kaydet(update: Update, ctx: ContextTypes.DEFAULT_TYPE, ad: str, ra
     ]])
     await notify_admins(
         ctx,
-        f"{E('kt')} <b>PORTO — ATIŞ BİLDİRİMİ (#{no})</b>\n"
+        f"{E('kt')} <b>MATADOR — ATIŞ BİLDİRİMİ (#{no})</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"{E('rapor')} <b>İşlem No:</b> {esc(islem_no)}\n"
         f"{E('user')} <b>Alıcı:</b> {esc(rec['ad'])} (@{esc(u.username or '—')})\n"
@@ -877,7 +877,7 @@ async def state_cekim_miktar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         btn_emoji("cross", "Reddet", f"cnd:{idx}")]])
     await notify_admins(
         ctx,
-        f"{E('cash')} <b>PORTO — ÇEKİM TALEBİ</b>\n"
+        f"{E('cash')} <b>MATADOR — ÇEKİM TALEBİ</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"{E('user')} {esc(u.full_name)} (@{esc(u.username or '—')})\n"
         f"{E('cash')} <b>Tutar:</b> {money(tutar)}\n"
@@ -931,7 +931,7 @@ def _kullanici_gun_sonu_metni(uid: str, now: datetime.datetime) -> str:
     u_kazanc = sum(a["miktar"] * a.get("oran", 0) / 100.0 for a in onay)
     u_cek = sum(c["miktar"] for c in cek)
     return (
-        f"{E('bell')} <b>PORTO — GÜN SONU RAPORUNUZ ({now:%d.%m.%Y %H:%M})</b>\n"
+        f"{E('bell')} <b>MATADOR — GÜN SONU RAPORUNUZ ({now:%d.%m.%Y %H:%M})</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"{E('check')} <b>Onaylı Atış:</b> {len(onay)} Adet\n"
         f"{E('kasa')} <b>Ciro:</b> {money(u_ciro)}\n"
@@ -962,7 +962,7 @@ async def gunluk_rapor(bot):
     cek_t = sum(c["miktar"] for c in cek)
 
     ozet = (
-        f"{E('bell')} <b>PORTO — GÜN SONU HESAP KAPANIŞI ({now:%H:%M})</b>\n"
+        f"{E('bell')} <b>MATADOR — GÜN SONU HESAP KAPANIŞI ({now:%H:%M})</b>\n"
         f"━━━━━━━━━━━━━━━━━━━━\n"
         f"{E('rapor')} <b>GÜNLÜK İŞLEM RAPORU</b>\n\n"
         f"{E('cash')} <b>Toplam Ciro:</b> {money(ciro_t)}\n"
@@ -1246,7 +1246,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         DATA["saha"]["aktif"] = ac
         await q.answer("Saha açıldı" if ac else "Saha kapatıldı")
         durum_msg = (
-            f"{E('saha_on')} <b>PORTO — SAHA DURUMU: AKTİF</b>\n"
+            f"{E('saha_on')} <b>MATADOR — SAHA DURUMU: AKTİF</b>\n"
             f"━━━━━━━━━━━━━━━━━━━━\n"
             f"{E('check')} Atış alınabilir.\n"
             f"{E('iban')} /iban komutu ile güncel IBAN alabilirsiniz."
