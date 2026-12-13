@@ -460,7 +460,9 @@ def user_kb():
     ])
 
 
-def ana_menu_btn():
+def ana_menu_btn(uid=None):
+    if uid is not None and not aktif_mi(uid):
+        return None
     return InlineKeyboardMarkup([[btn_emoji("back", "Ana Menü", "u:menu")]])
 
 
@@ -479,8 +481,11 @@ def admin_kb():
     ])
 
 
-def iptal_kb():
-    return InlineKeyboardMarkup([[btn_emoji("cross", "İptal Et", "iptal")]])
+def iptal_kb(uid=None):
+    rows = [[btn_emoji("cross", "İptal Et", "iptal")]]
+    if uid is None or aktif_mi(uid):
+        rows.append([btn_emoji("back", "Ana Menü", "u:menu")])
+    return InlineKeyboardMarkup(rows)
 
 
 def panel_text():
@@ -508,11 +513,11 @@ async def cmd_start(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         rec["name"], rec["username"] = u.full_name, u.username
 
     if rec.get("banned"):
-        await update.message.reply_text(T("banli", cross=E("cross")), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+        await update.message.reply_text(T("banli", cross=E("cross")), parse_mode=ParseMode.HTML)
         return
 
     if not rec.get("approved") and not is_admin(u.id):
-        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML)
         kb = InlineKeyboardMarkup([[
             btn_emoji("check", "Onayla", f"ok:{uid}"),
             btn_emoji("cross", "Reddet", f"no:{uid}"),
@@ -564,7 +569,7 @@ async def cmd_izinver(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         r = {"id": uid, "name": uid, "username": None, "approved": True, "banned": False, "adres": None}
         DATA["users"][uid] = r
 
-    await notify(ctx, uid, T("onaylandi", check=E("check")))
+    await notify(ctx, uid, T("onaylandi", check=E("check")), kb=ana_menu_btn(uid))
     await update.message.reply_text(
         f"{E('check')} <b>İzin Verildi</b>\n"
         f"{E('user')} <b>Kullanıcı:</b> {esc(r.get('name') or uid)} (<code>{uid}</code>)",
@@ -608,8 +613,9 @@ async def cmd_giris(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_iptal(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
     ctx.user_data.pop("state", None)
-    kb = admin_kb() if is_admin(update.effective_user.id) else ana_menu_btn()
+    kb = admin_kb() if is_admin(uid) else ana_menu_btn(uid)
     await update.message.reply_text(f"{E('cross')} İşlem iptal edildi.", parse_mode=ParseMode.HTML, reply_markup=kb)
 
 # ------------------------------------------------------------------ ATIŞ
@@ -628,13 +634,13 @@ def _tutar_parse(raw) -> float:
 
 
 async def _kt_kaydet(update: Update, ctx: ContextTypes.DEFAULT_TYPE, ad: str, raw):
+    u = update.effective_user
     try:
         miktar = _tutar_parse(raw)
     except Exception:
-        await update.message.reply_text(f"{E('cross')} Geçerli bir miktar girin (örn: 5000).", parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+        await update.message.reply_text(f"{E('cross')} Geçerli bir miktar girin (örn: 5000).", parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(u.id))
         return
 
-    u = update.effective_user
     DATA["seq"] += 1
     no = DATA["seq"]
     islem_no = uuid.uuid4().hex[:13]
@@ -665,7 +671,7 @@ async def _kt_kaydet(update: Update, ctx: ContextTypes.DEFAULT_TYPE, ad: str, ra
             miktar=money(miktar),
         ),
         parse_mode=ParseMode.HTML,
-        reply_markup=ana_menu_btn(),
+        reply_markup=ana_menu_btn(u.id),
     )
 
     kb = InlineKeyboardMarkup([[
@@ -688,10 +694,10 @@ async def _kt_kaydet(update: Update, ctx: ContextTypes.DEFAULT_TYPE, ad: str, ra
 async def cmd_kt(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     u = update.effective_user
     if not aktif_mi(u.id):
-        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML)
         return
     if not DATA["saha"]["aktif"] or not DATA["saha"].get("iban"):
-        await update.message.reply_text(T("saha_stop", off=E("off"), iban=E("iban")), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+        await update.message.reply_text(T("saha_stop", off=E("off"), iban=E("iban")), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(u.id))
         return
 
     args = ctx.args or []
@@ -707,7 +713,7 @@ async def cmd_kt(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             return
 
     ctx.user_data["state"] = "kt_ad"
-    await update.message.reply_text(T("kt_ad", kt=E("kt")), parse_mode=ParseMode.HTML, reply_markup=iptal_kb())
+    await update.message.reply_text(T("kt_ad", kt=E("kt")), parse_mode=ParseMode.HTML, reply_markup=iptal_kb(u.id))
 
 
 async def state_kt_ad(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -716,7 +722,7 @@ async def state_kt_ad(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         return
     ctx.user_data["kt_ad"] = ad[:80]
     ctx.user_data["state"] = "kt_tutar"
-    await update.message.reply_text(T("kt_tutar", kt=E("kt")), parse_mode=ParseMode.HTML, reply_markup=iptal_kb())
+    await update.message.reply_text(T("kt_tutar", kt=E("kt")), parse_mode=ParseMode.HTML, reply_markup=iptal_kb(update.effective_user.id))
 
 
 async def state_kt_tutar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -726,12 +732,13 @@ async def state_kt_tutar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 # ------------------------------------------------------------------ BİLGİ
 async def cmd_iban(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    if not aktif_mi(update.effective_user.id):
-        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+    uid = update.effective_user.id
+    if not aktif_mi(uid):
+        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML)
         return
     s = DATA["saha"]
     if not s.get("iban"):
-        await update.message.reply_text(T("saha_stop", off=E("off"), iban=E("iban")), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+        await update.message.reply_text(T("saha_stop", off=E("off"), iban=E("iban")), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(uid))
         return
     await update.message.reply_text(
         f"{E('iban')} <b>GÜNCEL IBAN BİLGİSİ</b>\n"
@@ -741,14 +748,14 @@ async def cmd_iban(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         f"{E('kasa')} <b>Banka:</b> {esc(s.get('banka') or '—')}\n"
         f"{E('saha_on') if s['aktif'] else E('saha_off')} <b>Saha:</b> {saha_durum_txt()}",
         parse_mode=ParseMode.HTML,
-        reply_markup=ana_menu_btn(),
+        reply_markup=ana_menu_btn(uid),
     )
 
 
 async def cmd_kasa(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     u = update.effective_user
     if not aktif_mi(u.id):
-        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML)
         return
     await update.message.reply_text(
         f"{E('kasa')} <b>KASA BİLGİSİ</b>\n"
@@ -757,33 +764,34 @@ async def cmd_kasa(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         f"{E('oran')} <b>Oran:</b> %{DATA['saha']['oran']}\n"
         f"{E('cash')} <b>Hakedişiniz:</b> {money(hakedis(str(u.id)))}",
         parse_mode=ParseMode.HTML,
-        reply_markup=ana_menu_btn(),
+        reply_markup=ana_menu_btn(u.id),
     )
 
 
 async def cmd_adres(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     u = update.effective_user
     if not aktif_mi(u.id):
-        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML)
         return
     cur = DATA["users"][str(u.id)].get("adres")
     ctx.user_data["state"] = "adres"
     await update.message.reply_text(
         f"{E('adres')} Çekim (TRX) adresinizi gönderin."
         + (f"\n\n<b>Mevcut:</b> <code>{esc(cur)}</code>" if cur else ""),
-        parse_mode=ParseMode.HTML, reply_markup=iptal_kb(),
+        parse_mode=ParseMode.HTML, reply_markup=iptal_kb(u.id),
     )
 
 
 async def state_adres(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
+    uid = update.effective_user.id
     a = update.message.text.strip().replace(" ", "")
     if not (a.upper().startswith("T") and len(a) == 34):
-        await update.message.reply_text(f"{E('cross')} Geçersiz TRX adresi (T ile başlar, 34 karakter).", parse_mode=ParseMode.HTML, reply_markup=iptal_kb())
+        await update.message.reply_text(f"{E('cross')} Geçersiz TRX adresi (T ile başlar, 34 karakter).", parse_mode=ParseMode.HTML, reply_markup=iptal_kb(uid))
         return
     ctx.user_data.pop("state", None)
-    DATA["users"][str(update.effective_user.id)]["adres"] = a
+    DATA["users"][str(uid)]["adres"] = a
     await update.message.reply_text(
-        f"{E('check')} Çekim adresiniz kaydedildi:\n<code>{esc(a)}</code>", parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+        f"{E('check')} Çekim adresiniz kaydedildi:\n<code>{esc(a)}</code>", parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(uid))
     await save(ctx.bot)
 
 # ------------------------------------------------------------------ ÇEKİM
@@ -791,10 +799,11 @@ async def _cekim_baslat(ctx: ContextTypes.DEFAULT_TYPE, uid: str, reply_fn, edit
     rec = DATA["users"].get(str(uid), {})
     if not rec.get("adres"):
         msg_txt = f"{E('cross')} Önce çekim adresinizi kaydedin."
-        kb = InlineKeyboardMarkup([
-            [btn_emoji("adres", "Adres Kaydet", "u:adres")],
-            [btn_emoji("back", "Ana Menü", "u:menu")],
-        ])
+        rows = [[btn_emoji("adres", "Adres Kaydet", "u:adres")]]
+        menu_kb = ana_menu_btn(uid)
+        if menu_kb:
+            rows.extend(menu_kb.inline_keyboard)
+        kb = InlineKeyboardMarkup(rows)
         if edit_fn:
             await edit_fn(msg_txt, parse_mode=ParseMode.HTML, reply_markup=kb)
         else:
@@ -805,9 +814,9 @@ async def _cekim_baslat(ctx: ContextTypes.DEFAULT_TYPE, uid: str, reply_fn, edit
     if bakiye <= 0:
         msg_txt = f"{E('cross')} Çekilebilir hakedişiniz bulunmamaktadır.\n{E('kasa')} <b>Güncel Kasa:</b> {money(bakiye)}"
         if edit_fn:
-            await edit_fn(msg_txt, parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+            await edit_fn(msg_txt, parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(uid))
         else:
-            await reply_fn(msg_txt, parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+            await reply_fn(msg_txt, parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(uid))
         return
 
     ctx.user_data["state"] = "cekim_miktar"
@@ -819,9 +828,9 @@ async def _cekim_baslat(ctx: ContextTypes.DEFAULT_TYPE, uid: str, reply_fn, edit
         f"Lütfen çekmek istediğiniz <b>miktarı</b> giriniz:"
     )
     if edit_fn:
-        await edit_fn(prompt_txt, parse_mode=ParseMode.HTML, reply_markup=iptal_kb())
+        await edit_fn(prompt_txt, parse_mode=ParseMode.HTML, reply_markup=iptal_kb(uid))
     else:
-        await reply_fn(prompt_txt, parse_mode=ParseMode.HTML, reply_markup=iptal_kb())
+        await reply_fn(prompt_txt, parse_mode=ParseMode.HTML, reply_markup=iptal_kb(uid))
 
 
 async def state_cekim_miktar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
@@ -836,7 +845,7 @@ async def state_cekim_miktar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(
             f"{E('cross')} Geçerli bir çekim miktarı giriniz (örn: 1000).",
             parse_mode=ParseMode.HTML,
-            reply_markup=iptal_kb(),
+            reply_markup=iptal_kb(uid),
         )
         return
 
@@ -846,7 +855,7 @@ async def state_cekim_miktar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             f"{E('kasa')} <b>Çekilebilir Kasa:</b> {money(bakiye)}\n\n"
             f"Lütfen kasadaki tutarı aşmayan bir miktar giriniz:",
             parse_mode=ParseMode.HTML,
-            reply_markup=iptal_kb(),
+            reply_markup=iptal_kb(uid),
         )
         return
 
@@ -860,7 +869,7 @@ async def state_cekim_miktar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         T("cekim", check=E("check"), wallet=E("wallet"), cash=E("cash"),
           adres=E("adres"), miktar=money(tutar), adres_no=esc(rec["adres"])),
         parse_mode=ParseMode.HTML,
-        reply_markup=ana_menu_btn(),
+        reply_markup=ana_menu_btn(uid),
     )
 
     kb = InlineKeyboardMarkup([[
@@ -880,31 +889,38 @@ async def state_cekim_miktar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
 
 
 async def cmd_kasacek(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
-    if not aktif_mi(update.effective_user.id):
-        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+    uid = update.effective_user.id
+    if not aktif_mi(uid):
+        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML)
         return
-    await _cekim_baslat(ctx, str(update.effective_user.id), update.message.reply_text)
+    await _cekim_baslat(ctx, str(uid), update.message.reply_text)
 
 # ------------------------------------------------------------------ RAPOR
 async def cmd_atislar(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     uid = str(update.effective_user.id)
+    if not aktif_mi(uid):
+        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML)
+        return
     rows = [a for a in DATA["atislar"] if a["uid"] == uid][-20:]
     if not rows:
-        await update.message.reply_text(f"{E('info')} Kayıtlı atışınız yok.", parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+        await update.message.reply_text(f"{E('info')} Kayıtlı atışınız yok.", parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(uid))
         return
     out = [f"{E('kt')} #{a['no']} · {money(a['miktar'])} · <b>{a['durum'].upper()}</b>" for a in reversed(rows)]
-    await update.message.reply_text("\n".join(out), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+    await update.message.reply_text("\n".join(out), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(uid))
 
 
 async def cmd_cekimler(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     uid = str(update.effective_user.id)
+    if not aktif_mi(uid):
+        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML)
+        return
     rows = [c for c in DATA["cekimler"] if c["uid"] == uid][-20:]
     if not rows:
-        await update.message.reply_text(f"{E('info')} Kayıtlı çekiminiz yok.", parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+        await update.message.reply_text(f"{E('info')} Kayıtlı çekiminiz yok.", parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(uid))
         return
     out = [f"{E('cash')} {money(c['miktar'])} · <b>{c['durum'].upper()}</b> · {c['tarih'][:16]}"
            for c in reversed(rows)]
-    await update.message.reply_text("\n".join(out), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+    await update.message.reply_text("\n".join(out), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(uid))
 
 
 def _kullanici_gun_sonu_metni(uid: str, now: datetime.datetime) -> str:
@@ -928,10 +944,10 @@ def _kullanici_gun_sonu_metni(uid: str, now: datetime.datetime) -> str:
 async def cmd_rapor(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     u = update.effective_user
     if not aktif_mi(u.id):
-        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+        await update.message.reply_text(T("yetkisiz", lock=E("lock"), bell=E("bell")), parse_mode=ParseMode.HTML)
         return
     now = datetime.datetime.now(TZ)
-    await update.message.reply_text(_kullanici_gun_sonu_metni(str(u.id), now), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+    await update.message.reply_text(_kullanici_gun_sonu_metni(str(u.id), now), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(u.id))
 
 
 async def gunluk_rapor(bot):
@@ -976,7 +992,7 @@ async def gunluk_rapor(bot):
 
     for uid in hedef_kullanicilar():
         try:
-            await bot.send_message(int(uid), _kullanici_gun_sonu_metni(uid, now), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+            await bot.send_message(int(uid), _kullanici_gun_sonu_metni(uid, now), parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(uid))
         except Exception:
             pass
 
@@ -1002,6 +1018,8 @@ async def gunluk_stop(bot):
 ADMIN_ONLY = ("p:", "em:", "emb:", "emr:", "embr:", "tx:", "txr:", "usr:", "ban:",
               "unban:", "revoke:", "grant:", "ok:", "no:", "aok:", "ano:", "cod:", "cnd:")
 
+USER_ONLY = ("u:menu", "u:adres", "u:cek", "u:atislar", "u:cekimler")
+
 
 async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
@@ -1012,13 +1030,17 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await q.answer("Bu buton sadece yönetici içindir.", show_alert=True)
         return
 
+    if d in USER_ONLY and not aktif_mi(uid):
+        await q.answer("Erişim yetkiniz bulunmamaktadır.", show_alert=True)
+        return
+
     if d == "iptal":
         await q.answer("İptal edildi")
         ctx.user_data.pop("state", None)
         if is_admin(uid):
             await panel_gonder(q, ctx)
         else:
-            await q.edit_message_text(f"{E('cross')} İşlem iptal edildi.", parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+            await q.edit_message_text(f"{E('cross')} İşlem iptal edildi.", parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(uid))
         return
 
     # ---- kullanıcı butonları
@@ -1042,7 +1064,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await q.edit_message_text(
             f"{E('adres')} Çekim (TRX) adresinizi gönderin."
             + (f"\n\n<b>Mevcut:</b> <code>{esc(cur)}</code>" if cur else ""),
-            parse_mode=ParseMode.HTML, reply_markup=iptal_kb())
+            parse_mode=ParseMode.HTML, reply_markup=iptal_kb(uid))
         return
 
     if d == "u:cek":
@@ -1055,7 +1077,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         rows = [a for a in DATA["atislar"] if a["uid"] == str(uid)][-20:]
         out = "\n".join(f"{E('kt')} #{a['no']} · {money(a['miktar'])} · <b>{a['durum'].upper()}</b>"
                         for a in reversed(rows)) or f"{E('info')} Kayıt yok."
-        await q.edit_message_text(out, parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+        await q.edit_message_text(out, parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(uid))
         return
 
     if d == "u:cekimler":
@@ -1063,22 +1085,35 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         rows = [c for c in DATA["cekimler"] if c["uid"] == str(uid)][-20:]
         out = "\n".join(f"{E('cash')} {money(c['miktar'])} · <b>{c['durum'].upper()}</b> · {c['tarih'][:16]}"
                         for c in reversed(rows)) or f"{E('info')} Kayıt yok."
-        await q.edit_message_text(out, parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn())
+        await q.edit_message_text(out, parse_mode=ParseMode.HTML, reply_markup=ana_menu_btn(uid))
         return
 
     # ---- erişim onayı
     if d.startswith(("ok:", "no:")):
         t = d.split(":")[1]
         r = DATA["users"].setdefault(t, {"id": t, "name": t, "username": None,
-                                         "approved": False, "banned": False, "adres": None})
+                                         "approved": False, "banned": False, "adres": None,
+                                         "talep_durum": "beklemede"})
+        if r.get("talep_durum") != "beklemede" and r.get("talep_durum") in ("onaylandi", "reddedildi"):
+            await q.answer("Bu erişim talebi zaten sonuçlandırıldı.", show_alert=True)
+            await q.edit_message_reply_markup(reply_markup=None)
+            return
         onay = d.startswith("ok:")
         r["approved"] = onay
+        if onay:
+            r["banned"] = False
+        r["talep_durum"] = "onaylandi" if onay else "reddedildi"
         await q.answer("Onaylandı" if onay else "Reddedildi")
-        await notify(ctx, t, T("onaylandi", check=E("check")) if onay else T("reddedildi", cross=E("cross")))
+        await notify(
+            ctx,
+            t,
+            T("onaylandi", check=E("check")) if onay else T("reddedildi", cross=E("cross")),
+            kb=ana_menu_btn(t) if onay else None,
+        )
         durum_satiri = (
-            f"{E('check')} <b>ERİŞİM TALEBİ ONAYLANDI</b>"
+            f"{E('check')} <b>ONAYLANDI</b> — Erişim izni verildi."
             if onay else
-            f"{E('cross')} <b>ERİŞİM TALEBİ REDDEDİLDİ</b>"
+            f"{E('cross')} <b>REDDEDİLDİ</b> — Erişim talebi reddedildi."
         )
         await q.edit_message_text(
             f"{q.message.html_text}\n━━━━━━━━━━━━━━━━━━━━\n{durum_satiri}",
@@ -1095,8 +1130,9 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if not a:
             await q.answer("Atış bulunamadı", show_alert=True)
             return
-        if a["durum"] != "beklemede":
-            await q.answer("Bu atış zaten işlenmiş", show_alert=True)
+        if a.get("durum") != "beklemede":
+            await q.answer("Bu işlem zaten sonuçlandırıldı, tekrar işlenemez.", show_alert=True)
+            await q.edit_message_reply_markup(reply_markup=None)
             return
         onay = d.startswith("aok:")
         a["durum"] = "onay" if onay else "red"
@@ -1122,11 +1158,11 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             cross=E("cross"),
             cash=E("cash"),
         )
-        await notify(ctx, a["uid"], txt, kb=ana_menu_btn())
+        await notify(ctx, a["uid"], txt, kb=ana_menu_btn(a["uid"]))
         durum_satiri = (
-            f"{E('check')} <b>ATIŞ ONAYLANDI — #{no}</b>"
+            f"{E('check')} <b>ONAYLANDI</b> — Atış #{no} onaylandı."
             if onay else
-            f"{E('cross')} <b>ATIŞ REDDEDİLDİ — #{no}</b>"
+            f"{E('cross')} <b>REDDEDİLDİ</b> — Atış #{no} reddedildi."
         )
         await q.edit_message_text(
             f"{q.message.html_text}\n━━━━━━━━━━━━━━━━━━━━\n{durum_satiri}",
@@ -1143,8 +1179,9 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         if not c:
             await q.answer("Kayıt yok", show_alert=True)
             return
-        if c["durum"] != "beklemede":
-            await q.answer("Bu çekim zaten işlenmiş", show_alert=True)
+        if c.get("durum") != "beklemede":
+            await q.answer("Bu çekim talebi zaten sonuçlandırıldı, tekrar işlenemez.", show_alert=True)
+            await q.edit_message_reply_markup(reply_markup=None)
             return
         odendi = d.startswith("cod:")
         c["durum"] = "odendi" if odendi else "red"
@@ -1164,12 +1201,12 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
                 adres_no=esc(c.get("adres") or "—"),
                 kasa_tutar=kalan_kasa,
             ),
-            kb=ana_menu_btn(),
+            kb=ana_menu_btn(c["uid"]),
         )
         durum_satiri = (
-            f"{E('check')} <b>ÇEKİM TALEBİ ONAYLANDI (ÖDENDİ)</b>"
+            f"{E('check')} <b>ÖDENDİ</b> — Çekim talebi onaylandı ve ödendi."
             if odendi else
-            f"{E('cross')} <b>ÇEKİM TALEBİ REDDEDİLDİ</b>"
+            f"{E('cross')} <b>REDDEDİLDİ</b> — Çekim talebi reddedildi."
         )
         await q.edit_message_text(
             f"{q.message.html_text}\n━━━━━━━━━━━━━━━━━━━━\n{durum_satiri}",
@@ -1190,7 +1227,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         ctx.user_data["state"] = "iban_ekle"
         await q.edit_message_text(
             f"{E('iban')} Şu formatta gönderin:\n<code>AD SOYAD | TR..IBAN | BANKA</code>",
-            parse_mode=ParseMode.HTML, reply_markup=iptal_kb())
+            parse_mode=ParseMode.HTML, reply_markup=iptal_kb(uid))
         return
 
     if d == "p:iban_sil":
@@ -1198,7 +1235,7 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         ctx.user_data["state"] = "iban_sil_sebep"
         await q.edit_message_text(
             f"{E('trash')} IBAN kaldırma sebebini yazın (veya sebep eklemeden geçmek için <code>-</code> gönderin):",
-            parse_mode=ParseMode.HTML, reply_markup=iptal_kb())
+            parse_mode=ParseMode.HTML, reply_markup=iptal_kb(uid))
         return
 
     if d in ("p:saha_ac", "p:saha_kapat"):
@@ -1226,14 +1263,14 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
         await q.answer()
         ctx.user_data["state"] = "oran"
         await q.edit_message_text(f"{E('oran')} Yeni oranı yüzde olarak girin (örn: 40):",
-                                  parse_mode=ParseMode.HTML, reply_markup=iptal_kb())
+                                  parse_mode=ParseMode.HTML, reply_markup=iptal_kb(uid))
         return
 
     if d == "p:duyuru":
         await q.answer()
         ctx.user_data["state"] = "duyuru"
         await q.edit_message_text(f"{E('bell')} Duyuru metnini gönderin:",
-                                  parse_mode=ParseMode.HTML, reply_markup=iptal_kb())
+                                  parse_mode=ParseMode.HTML, reply_markup=iptal_kb(uid))
         return
 
     if d == "p:rapor":
@@ -1286,17 +1323,17 @@ async def on_callback(update: Update, ctx: ContextTypes.DEFAULT_TYPE):
             return
         tur = d.split(":")[0]
         if tur == "grant":
-            r["approved"], r["banned"] = True, False
-            await notify(ctx, t, T("onaylandi", check=E("check")))
+            r["approved"], r["banned"], r["talep_durum"] = True, False, "onaylandi"
+            await notify(ctx, t, T("onaylandi", check=E("check")), kb=ana_menu_btn(t))
         elif tur == "revoke":
-            r["approved"] = False
+            r["approved"], r["talep_durum"] = False, "reddedildi"
             await notify(ctx, t, T("reddedildi", cross=E("cross")))
         elif tur == "ban":
             r["banned"] = True
             await notify(ctx, t, T("banli", cross=E("cross")))
         else:
             r["banned"] = False
-            await notify(ctx, t, T("onaylandi", check=E("check")))
+            await notify(ctx, t, T("onaylandi", check=E("check")), kb=ana_menu_btn(t) if r.get("approved") else None)
         await q.answer("Tamam")
         await save(ctx.bot)
         await _kullanicilar(q, 0)
