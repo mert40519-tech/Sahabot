@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """
 Telegram Toplu Mesaj Botu
-- Hesap ekleme (kod + 2FA akışı, onay mesajları)
+- Hesap ekleme (tuş takımıyla hane hane kod + 2FA, onay mesajları)
 - Premium emoji destekli mesaj yayını
 - Kara liste, süre ayarı, başlat/durdur
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import random
 import time
 from pathlib import Path
@@ -30,10 +31,28 @@ from telethon.sessions import StringSession
 from telethon.tl import types as tl_types
 
 BASE = Path(__file__).resolve().parent
-CONFIG_PATH = BASE / "config.json"
-ACC_PATH = BASE / "accounts.json"
-SESSION_DIR = BASE / "sessions"
-SESSION_DIR.mkdir(exist_ok=True)
+
+
+def ensure_dir(p: Path):
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+    except FileExistsError:
+        if p.is_dir():
+            return
+        try:
+            p.unlink()
+        except Exception:
+            pass
+        p.mkdir(parents=True, exist_ok=True)
+
+
+DATA_DIR = Path(os.getenv("DATA_DIR") or BASE)
+ensure_dir(DATA_DIR)
+
+CONFIG_PATH = DATA_DIR / "config.json"
+ACC_PATH = DATA_DIR / "accounts.json"
+SESSION_DIR = DATA_DIR / "sessions"
+ensure_dir(SESSION_DIR)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s | %(levelname)s | %(message)s")
 log = logging.getLogger("bulk")
@@ -50,16 +69,31 @@ DEFAULTS = {
     "blacklist": [],
 }
 
+CODE_LEN = 5
+
 
 # ---------------------------------------------------------------- config
 
 def load_cfg():
     cfg = json.loads(json.dumps(DEFAULTS))
     if CONFIG_PATH.exists():
-        cfg.update(json.loads(CONFIG_PATH.read_text("utf-8")))
+        try:
+            cfg.update(json.loads(CONFIG_PATH.read_text("utf-8")))
+        except Exception as e:
+            log.warning("config okunamadı: %s", e)
     cfg.setdefault("message", {"text": "", "entities": []})
     cfg["message"].setdefault("entities", [])
     cfg.setdefault("blacklist", [])
+
+    # ortam değişkenleri her zaman kazanır
+    if os.getenv("API_ID"):
+        cfg["api_id"] = int(os.getenv("API_ID"))
+    if os.getenv("API_HASH"):
+        cfg["api_hash"] = os.getenv("API_HASH")
+    if os.getenv("BOT_TOKEN"):
+        cfg["bot_token"] = os.getenv("BOT_TOKEN")
+    if os.getenv("OWNER_ID"):
+        cfg["owner_id"] = int(os.getenv("OWNER_ID"))
     return cfg
 
 
@@ -97,7 +131,12 @@ ACCOUNTS = []
 def load_accounts():
     if not ACC_PATH.exists():
         return
-    for row in json.loads(ACC_PATH.read_text("utf-8")):
+    try:
+        rows = json.loads(ACC_PATH.read_text("utf-8"))
+    except Exception as e:
+        log.warning("hesaplar okunamadı: %s", e)
+        return
+    for row in rows:
         ACCOUNTS.append(Account(row["name"], row["phone"], row["session"], row.get("enabled", True)))
 
 
@@ -254,13 +293,12 @@ def panel_text():
 
 
 def panel_buttons():
-    rows = [
+    return [
         [Button.inline("Hesap Ekle", b"add"), Button.inline("Hesaplar", b"list")],
         [Button.inline("Mesaj Ayarla", b"msg"), Button.inline("Süre", b"int")],
         [Button.inline("Kara Liste", b"bl")],
         [Button.inline("Durdur" if RUNNING else "Başlat", b"toggle")],
     ]
-    return rows
 
 
 async def panel(event, edit=False):
@@ -270,6 +308,48 @@ async def panel(event, edit=False):
         await event.edit(text, buttons=btns)
     else:
         await event.respond(text, buttons=btns)
+
+
+def code_prompt(digits):
+    parts = list(digits) + ["_"] * (CODE_LEN - len(digits))
+    return "Telegram'a gelen kodu tuşlayarak gir ({}/{}):\n\n**{}**".format(
+        len(digits), CODE_LEN, " ".join(parts)
+    )
+
+
+def keypad():
+    return [
+        [Button.inline("1", b"d:1"), Button.inline("2", b"d:2"), Button.inline("3", b"d:3")],
+        [Button.inline("4", b"d:4"), Button.inline("5", b"d:5"), Button.inline("6", b"d:6")],
+        [Button.inline("7", b"d:7"), Button.inline("8", b"d:8"), Button.inline("9", b"d:9")],
+        [Button.inline("⌫", b"d:back"), Button.inline("0", b"d:0"), Button.inline("✅", b"d:ok")],
+        [Button.inline("İptal", b"d:cancel")],
+    ]
+
+
+async def submit_code(event, uid, data, code, via_cb):
+    client = data["client"]
+
+    async def say(text, buttons=None):
+        if via_cb:
+            await event.edit(text, buttons=buttons)
+        else:
+            await event.respond(text, buttons=buttons)
+
+    try:
+        await client.sign_in(phone=data["phone"], code=code, phone_code_hash=data["hash"])
+    except SessionPasswordNeededError:
+        STATE[uid] = ("password", data)
+        await say("Hesapta 2FA açık. Şifreyi yaz:")
+    except PhoneCodeInvalidError:
+        data["digits"] = ""
+        await say("Kod yanlış. Tekrar gir:\n\n" + code_prompt(""), keypad())
+    except PhoneCodeExpiredError:
+        STATE.pop(uid, None)
+        await client.disconnect()
+        await say("Kodun süresi doldu, tekrar ekle.")
+    else:
+        await finalize(event, data)
 
 
 # ---------------------------------------------------------------- handler'lar
@@ -288,6 +368,44 @@ def register_handlers(bot):
             return
         data = event.data
         uid = event.sender_id
+
+        # ---- kod tuş takımı
+        if data.startswith(b"d:"):
+            state, d = STATE.get(uid, (None, {}))
+            if state != "code" or "client" not in d:
+                await event.answer("Kod adımı yok", alert=True)
+                return
+            action = data.split(b":", 1)[1].decode()
+
+            if action == "cancel":
+                STATE.pop(uid, None)
+                try:
+                    await d["client"].disconnect()
+                except Exception:
+                    pass
+                await event.answer("İptal edildi")
+                await event.edit("İptal edildi.")
+                return
+
+            if action == "back":
+                d["digits"] = d["digits"][:-1]
+            elif action == "ok":
+                if len(d["digits"]) < CODE_LEN:
+                    await event.answer("Kod eksik", alert=True)
+                    return
+            else:
+                if len(d["digits"]) < CODE_LEN:
+                    d["digits"] += action
+
+            if len(d["digits"]) >= CODE_LEN:
+                await event.answer("Kontrol ediliyor")
+                await event.edit(code_prompt(d["digits"]))
+                await submit_code(event, uid, d, d["digits"], True)
+                return
+
+            await event.answer()
+            await event.edit(code_prompt(d["digits"]), buttons=keypad())
+            return
 
         if data == b"toggle":
             RUNNING = not RUNNING
@@ -315,7 +433,9 @@ def register_handlers(bot):
             rows = []
             for i, a in enumerate(ACCOUNTS):
                 mark = "✅" if a.enabled else "⏸"
-                rows.append([Button.inline("{} {}".format(mark, a.name), "acc:{}".format(i).encode())])
+                rows.append(
+                    [Button.inline("{} {}".format(mark, a.name), "acc:{}".format(i).encode())]
+                )
             await event.respond("Hesabı seç:", buttons=rows)
 
         elif data == b"msg":
@@ -336,7 +456,7 @@ def register_handlers(bot):
 
         elif data == b"bl_add":
             STATE[uid] = ("blacklist", {})
-            await event.respond("Grup ID'si / @kullanıcıadı gönder ya da gruptan bir mesajı forward'la.")
+            await event.respond("Grup ID'si / @kullanıcıadı gönder ya da gruptan mesaj forward'la.")
 
         elif data == b"bl_clear":
             CFG["blacklist"] = []
@@ -380,7 +500,11 @@ def register_handlers(bot):
                 return
             a = ACCOUNTS[idx]
             rows = [
-                [Button.inline("Pasife al" if a.enabled else "Aktif et", "acc_t:{}".format(idx).encode())],
+                [
+                    Button.inline(
+                        "Pasife al" if a.enabled else "Aktif et", "acc_t:{}".format(idx).encode()
+                    )
+                ],
                 [Button.inline("Sil", "acc_d:{}".format(idx).encode())],
             ]
             await event.respond("{} — {}".format(a.name, a.phone), buttons=rows)
@@ -407,30 +531,16 @@ def register_handlers(bot):
                 STATE.pop(uid, None)
                 await event.respond("Kod istenemedi: {}".format(e))
                 return
-            STATE[uid] = ("code", {"client": client, "phone": phone, "hash": sent.phone_code_hash})
-            await event.respond("Telegram'a gelen kodu yaz:")
+            data = {"client": client, "phone": phone, "hash": sent.phone_code_hash, "digits": ""}
+            STATE[uid] = ("code", data)
+            await event.respond(code_prompt(""), buttons=keypad())
 
         elif state == "code":
-            client = data["client"]
-            try:
-                await client.sign_in(
-                    phone=data["phone"],
-                    code=event.text.strip(),
-                    phone_code_hash=data["hash"],
-                )
-            except SessionPasswordNeededError:
-                STATE[uid] = ("password", data)
-                await event.respond("Hesapta 2FA açık. Şifreyi yaz:")
+            typed = "".join(ch for ch in event.text if ch.isdigit())
+            if not typed:
+                await event.respond("Rakam gir ya da tuş takımını kullan.")
                 return
-            except PhoneCodeInvalidError:
-                await event.respond("Kod yanlış, tekrar dene:")
-                return
-            except PhoneCodeExpiredError:
-                STATE.pop(uid, None)
-                await client.disconnect()
-                await event.respond("Kodun süresi doldu, tekrar ekle.")
-                return
-            await finalize(event, data)
+            await submit_code(event, uid, data, typed, False)
 
         elif state == "password":
             client = data["client"]
@@ -520,7 +630,7 @@ async def finalize(event, data):
 async def main():
     global BOT
     if not CFG["api_id"] or not CFG["api_hash"] or not CFG["bot_token"]:
-        raise SystemExit("config.json içinde api_id, api_hash ve bot_token doldurulmalı.")
+        raise SystemExit("api_id, api_hash ve bot_token gerekli (config.json veya ortam değişkeni).")
 
     BOT = TelegramClient(StringSession(), CFG["api_id"], CFG["api_hash"])
     await BOT.start(bot_token=CFG["bot_token"])
