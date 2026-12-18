@@ -10,6 +10,7 @@ import json
 import logging
 import os
 import random
+import re
 import socket
 import sys
 import time
@@ -82,6 +83,15 @@ logging.basicConfig(
 )
 log = logging.getLogger("bulk")
 
+EMOJI_SLOTS = {
+    "ok": "✅",
+    "err": "❌",
+    "warn": "⚠️",
+    "info": "ℹ️",
+    "star": "⭐",
+    "dot": "•",
+}
+
 DEFAULTS = {
     "owner_id": 0,
     "interval_minutes": 10,
@@ -89,6 +99,7 @@ DEFAULTS = {
     "delay_max": 3.5,
     "blacklist": [],
     "running": False,
+    "emoji": {},
 }
 CFG = json.loads(json.dumps(DEFAULTS))
 
@@ -100,6 +111,7 @@ def load_cfg():
         except Exception as e:
             log.warning("config: %s", e)
     CFG["blacklist"] = [int(x) for x in CFG.get("blacklist", [])]
+    CFG.setdefault("emoji", {})
     if OWNER_ID and not CFG.get("owner_id"):
         CFG["owner_id"] = OWNER_ID
 
@@ -115,6 +127,61 @@ load_cfg()
 
 def owner_id() -> int:
     return int(CFG.get("owner_id") or OWNER_ID or 0)
+
+
+# ------------------------------------------------------------------ biçim
+
+TOKEN = re.compile(r"```(?:\n)?(.+?)```|`([^`]+)`|\*\*(.+?)\*\*|\{(\w+)\}", re.S)
+
+
+def _ulen(s: str) -> int:
+    return len(s.encode("utf-16-le")) // 2
+
+
+def emoji_for(key: str):
+    e = CFG.get("emoji", {}).get(key) or {}
+    return e.get("alt") or EMOJI_SLOTS.get(key, "•"), e.get("id")
+
+
+def fmt(text: str):
+    out, ents, pos, i = [], [], 0, 0
+
+    def push(s):
+        nonlocal pos
+        out.append(s)
+        pos += _ulen(s)
+
+    for m in TOKEN.finditer(text):
+        push(text[i:m.start()])
+        if m.group(1) is not None:
+            start = pos
+            push(m.group(1))
+            ents.append(tl_types.MessageEntityPre(start, pos - start, ""))
+        elif m.group(2) is not None:
+            start = pos
+            push(m.group(2))
+            ents.append(tl_types.MessageEntityCode(start, pos - start))
+        elif m.group(3) is not None:
+            start = pos
+            push(m.group(3))
+            ents.append(tl_types.MessageEntityBold(start, pos - start))
+        else:
+            alt, doc = emoji_for(m.group(4))
+            start = pos
+            push(alt)
+            if doc:
+                ents.append(tl_types.MessageEntityCustomEmoji(start, pos - start, doc))
+        i = m.end()
+    push(text[i:])
+    return "".join(out), ents
+
+
+async def say(event, text, buttons=None, edit=False, link_preview=False):
+    body, ents = fmt(text)
+    if edit:
+        await event.edit(body, buttons=buttons, formatting_entities=ents, link_preview=link_preview)
+    else:
+        await event.respond(body, buttons=buttons, formatting_entities=ents, link_preview=link_preview)
 
 
 # ------------------------------------------------------------------ lisans
@@ -184,10 +251,37 @@ def fingerprint() -> str:
     return hashlib.sha256(seed.encode()).hexdigest()[:16]
 
 
+def load_store() -> dict:
+    d = {"keys": [], "revoked": []}
+    if not KEYS_PATH.exists():
+        return d
+    try:
+        raw = json.loads(KEYS_PATH.read_text("utf-8"))
+    except Exception:
+        return d
+    if isinstance(raw, list):
+        d["keys"] = raw
+    else:
+        d["keys"] = raw.get("keys", [])
+        d["revoked"] = raw.get("revoked", [])
+    return d
+
+
+def save_store(d: dict):
+    KEYS_PATH.write_text(json.dumps(d, ensure_ascii=False, indent=2), "utf-8")
+
+
+def is_revoked(key: str) -> bool:
+    return key.upper() in [k.upper() for k in load_store()["revoked"]]
+
+
 def activate(key: str) -> dict:
     data = verify_key(key)
+    key = key.strip().upper()
+    if is_revoked(key):
+        raise LicenseError("anahtar iptal edilmiş")
     rec = {
-        "key": key.strip().upper(),
+        "key": key,
         "fp": fingerprint(),
         "plan": data["p"],
         "exp": data["e"],
@@ -206,6 +300,8 @@ def license_now():
         verify_key(rec["key"])
     except Exception:
         return None
+    if is_revoked(rec["key"]):
+        return None
     if BIND_MODE == "strict" and rec.get("fp") != fingerprint():
         return None
     return rec
@@ -215,29 +311,13 @@ def remaining(rec: dict) -> str:
     exp = rec.get("exp") or 0
     if not exp:
         return "sınırsız"
-    gun = max(0, (int(exp) - int(time.time())) // 86400)
-    return "{} gün".format(gun)
+    return "{} gün".format(max(0, (int(exp) - int(time.time())) // 86400))
 
 
 def license_line(rec: dict) -> str:
     return "Plan · {}\nKalan · {}".format(
         PLANS.get(rec.get("plan"), {}).get("label", rec.get("plan")), remaining(rec)
     )
-
-
-def load_keys() -> list:
-    if not KEYS_PATH.exists():
-        return []
-    try:
-        return json.loads(KEYS_PATH.read_text("utf-8"))
-    except Exception:
-        return []
-
-
-def save_key(key: str, plan: str, slots: int, exp: int):
-    rows = load_keys()
-    rows.append({"key": key, "plan": plan, "slots": slots, "exp": exp, "created": int(time.time())})
-    KEYS_PATH.write_text(json.dumps(rows, ensure_ascii=False, indent=2), "utf-8")
 
 
 def short_key(key: str) -> str:
@@ -507,7 +587,8 @@ async def notify(msg):
     if not owner_id():
         return
     try:
-        await BOT.send_message(owner_id(), msg)
+        body, ents = fmt(msg)
+        await BOT.send_message(owner_id(), body, formatting_entities=ents)
     except Exception:
         pass
 
@@ -540,22 +621,21 @@ async def send_backup(reason="otomatik"):
         return
     try:
         path = make_backup()
-        await BOT.send_file(
-            backup_target(),
-            str(path),
-            caption="**Yedek** · {}\nGeri yüklemek için bu dosyaya `/geri_yukle` yaz.".format(
+        body, ents = fmt(
+            "**Yedek** · {}\nGeri yüklemek için bu dosyaya `/geri_yukle` yaz.".format(
                 time.strftime("%d.%m.%Y %H:%M")
-            ),
+            )
         )
+        await BOT.send_file(backup_target(), str(path), caption=body, formatting_entities=ents)
     except Exception as e:
         log.warning("yedek: %s", e)
 
 
 async def backup_loop():
     while True:
-        await asyncio.sleep(max(1, BACKUP_HOURS) * 3600)
+        await asyncio.sleep(max(0.1, BACKUP_HOURS) * 3600)
         if license_now():
-            await send_backup()
+            await send_backup("otomatik")
 
 
 async def restore_zip(zip_path: Path):
@@ -591,7 +671,7 @@ def panel_text() -> str:
     m = get_message()
     preview = (m.get("text") or "").replace("\n", " ")[:60] or ("medya" if m.get("media") else "ayarlı değil")
     return (
-        "**Bulk Sender**\n\n"
+        "**{star} Bulk Sender**\n\n"
         "Durum · {}\n"
         "Aralık · {} dk\n"
         "Hesap · {}/{}\n"
@@ -600,7 +680,7 @@ def panel_text() -> str:
         "Premium emoji · {}\n"
         "Lisans · {}"
     ).format(
-        "çalışıyor" if RUNNING else "durdu",
+        "{ok} çalışıyor" if RUNNING else "{warn} durdu",
         CFG.get("interval_minutes"),
         len(ACCOUNTS),
         lic.get("slots", 5),
@@ -618,15 +698,42 @@ def panel_buttons():
         [Button.inline("Aralık", b"s:int"), Button.inline("Gecikme", b"s:delay")],
         [Button.inline("Kara Liste", b"b:list"), Button.inline("Lisans", b"l:menu")],
         [Button.inline("Durdur" if RUNNING else "Başlat", b"x:toggle")],
-        [Button.inline("Yedek Al", b"y:now"), Button.inline("Log", b"i:log")],
+        [Button.inline("Admin", b"ad:menu"), Button.inline("Log", b"i:log")],
     ]
 
 
 async def show_panel(event, edit=False):
-    if edit:
-        await event.edit(panel_text(), buttons=panel_buttons())
-    else:
-        await event.respond(panel_text(), buttons=panel_buttons())
+    await say(event, panel_text(), buttons=panel_buttons(), edit=edit)
+
+
+def admin_text() -> str:
+    store = load_store()
+    lic = license_now()
+    return (
+        "**{star} Admin**\n\n"
+        "Lisans · {}\n"
+        "Anahtar · {} üretildi · {} iptal\n"
+        "Emoji · {}/{} slot\n"
+        "Hesap · {}\n"
+        "Yedek · {} dk"
+    ).format(
+        "{} · {}".format(PLANS.get(lic.get("plan"), {}).get("label"), remaining(lic)) if lic else "yok",
+        len(store["keys"]),
+        len(store["revoked"]),
+        len(CFG.get("emoji", {})),
+        len(EMOJI_SLOTS),
+        len(ACCOUNTS),
+        int(BACKUP_HOURS * 60),
+    )
+
+
+def admin_buttons():
+    return [
+        [Button.inline("Anahtar Üret", b"ad:gen"), Button.inline("Anahtarlar", b"ad:keys")],
+        [Button.inline("Emoji Ayarları", b"ad:emoji")],
+        [Button.inline("Yedek Al", b"y:now"), Button.inline("İptalleri temizle", b"ad:clear")],
+        [Button.inline("Panele dön", b"home")],
+    ]
 
 
 def keypad():
@@ -646,25 +753,22 @@ def code_prompt(digits):
     )
 
 
-def license_menu() -> tuple:
+def license_menu():
     lic = license_now() or {}
-    kullanilan = len(ACCOUNTS)
     text = (
         "**Lisans**\n\n"
         "Plan · {}\n"
         "Kalan · {}\n"
-        "Slot · {}/{}\n"
-        "Üretilen anahtar · {}"
+        "Slot · {}/{}"
     ).format(
         PLANS.get(lic.get("plan"), {}).get("label", "-"),
         remaining(lic) if lic else "-",
-        kullanilan,
+        len(ACCOUNTS),
         lic.get("slots", 5),
-        len(load_keys()),
     )
     rows = [
-        [Button.inline("Anahtar Üret", b"l:gen"), Button.inline("Üretilenler", b"l:list")],
-        [Button.inline("Anahtar Doğrula", b"l:verify")],
+        [Button.inline("Anahtar Üret", b"l:gen"), Button.inline("Anahtar Yükle", b"l:load")],
+        [Button.inline("Doğrula", b"l:verify")],
         [Button.inline("Panele dön", b"home")],
     ]
     return text, rows
@@ -676,19 +780,9 @@ async def guard(event) -> bool:
     if not owner_id():
         CFG["owner_id"] = event.sender_id
         save_cfg()
-        await event.respond("**Kurulum**\n\nSahip olarak kaydedildin.")
+        await say(event, "**Kurulum**\n\nSahip olarak kaydedildin.")
         return True
     return event.sender_id == owner_id()
-
-
-async def need_license(event) -> bool:
-    if license_now():
-        return True
-    STATE[event.sender_id] = ("license", {})
-    await event.respond(
-        "**Lisans**\n\nBu bot için geçerli bir anahtar gerekli.\nAnahtarı olduğu gibi gönder."
-    )
-    return False
 
 
 async def capture(msg) -> bool:
@@ -709,26 +803,21 @@ async def capture(msg) -> bool:
 async def submit_code(event, uid, data, code, via_cb):
     client = data["client"]
 
-    async def say(text, buttons=None):
-        if via_cb:
-            await event.edit(text, buttons=buttons)
-        else:
-            await event.respond(text, buttons=buttons)
+    async def out(text, buttons=None):
+        await say(event, text, buttons=buttons, edit=via_cb)
 
     try:
         await client.sign_in(phone=data["phone"], code=code, phone_code_hash=data["hash"])
     except SessionPasswordNeededError:
         STATE[uid] = ("password", data)
-        await say(
-            "**İki Adımlı Doğrulama**\n\nHesabında 2FA açık.\nŞifreyi gönder, kaydedilmez."
-        )
+        await out("**İki Adımlı Doğrulama**\n\nHesabında 2FA açık.\nŞifreyi gönder, kaydedilmez.")
     except PhoneCodeInvalidError:
         data["digits"] = ""
-        await say("**Kod yanlış**\n\n" + code_prompt(""), keypad())
+        await out("**Kod yanlış**\n\n" + code_prompt(""), keypad())
     except PhoneCodeExpiredError:
         STATE.pop(uid, None)
         await client.disconnect()
-        await say("**Kodun süresi doldu**\n\nHesabı yeniden ekle.")
+        await out("**Kodun süresi doldu**\n\nHesabı yeniden ekle.")
     else:
         await finalize(event, data)
 
@@ -744,16 +833,14 @@ async def finalize(event, data):
     save_accounts()
     start_account(acc)
     STATE.pop(uid, None)
-    await event.respond(
-        "**Hesap bağlandı**\n\n"
-        "Ad · {}\n"
-        "Hesap · {}/{}\n"
-        "Premium · {}".format(
+    await say(
+        event,
+        "**Hesap bağlandı**\n\nAd · {}\nHesap · {}/{}\nPremium · {}".format(
             name,
             len(ACCOUNTS),
             (license_now() or {}).get("slots", 5),
             "var" if me.premium else "yok, premium emoji statik görünebilir",
-        )
+        ),
     )
     await notify("**Yeni hesap** · {}".format(name))
     await show_panel(event)
@@ -767,6 +854,22 @@ async def tail_log(n=40) -> str:
         return "Log okunamadı."
 
 
+def apply_emoji(msg):
+    doc, alt = None, None
+    for e in msg.entities or []:
+        if type(e).__name__ == "MessageEntityCustomEmoji":
+            doc = e.document_id
+            alt = msg.text[e.offset:e.offset + e.length]
+            break
+    if not doc:
+        t = (msg.text or "").strip()
+        if not t:
+            return False
+        alt = t[0]
+    CFG.setdefault("emoji", {})
+    return alt, doc
+
+
 # ------------------------------------------------------------------ handler
 
 def register(bot):
@@ -774,23 +877,27 @@ def register(bot):
     async def start(event):
         if not await guard(event):
             return
-        if not await need_license(event):
-            return
         await show_panel(event)
+
+    @bot.on(events.NewMessage(pattern=r"^/admin$"))
+    async def admin(event):
+        if not await guard(event) or not event.is_private:
+            return
+        await say(event, admin_text(), buttons=admin_buttons())
 
     @bot.on(events.NewMessage(pattern=r"^/lisanskontrol$"))
     async def lic_check(event):
         if not await guard(event):
             return
         lic = license_now()
-        await event.respond("**Lisans**\n\n" + license_line(lic) if lic else "**Lisans**\n\nGeçerli anahtar yok.")
+        await say(event, "**Lisans**\n\n" + license_line(lic) if lic else "**Lisans**\n\nGeçerli anahtar yok.")
 
     @bot.on(events.NewMessage(pattern=r"^/yedek$"))
     async def backup_now(event):
         if not await guard(event):
             return
         await send_backup("manuel")
-        await event.respond("Yedek gönderildi.")
+        await say(event, "Yedek gönderildi.")
 
     @bot.on(events.NewMessage(pattern=r"^/geri_yukle$"))
     async def restore(event):
@@ -798,23 +905,23 @@ def register(bot):
             return
         replied = await event.get_reply_message()
         if not replied or not replied.document or not (replied.file and (replied.file.name or "").endswith(".zip")):
-            await event.respond("Yedek zip dosyasına reply atarak yaz.")
+            await say(event, "Yedek zip dosyasına reply atarak yaz.")
             return
         tmp = DATA_DIR / "restore.zip"
         await replied.download_media(file=str(tmp))
         try:
             await restore_zip(tmp)
         except Exception as e:
-            await event.respond("Geri yüklenemedi · {}".format(e))
+            await say(event, "Geri yüklenemedi · {}".format(e))
             return
         await reload_all()
-        await event.respond("Geri yüklendi · {} hesap".format(len(ACCOUNTS)))
+        await say(event, "Geri yüklendi · {} hesap".format(len(ACCOUNTS)))
 
     @bot.on(events.NewMessage(pattern=r"^/log$"))
     async def log_cmd(event):
         if not await guard(event):
             return
-        await event.respond(await tail_log())
+        await say(event, await tail_log())
 
     @bot.on(events.CallbackQuery())
     async def cb(event):
@@ -837,7 +944,7 @@ def register(bot):
                 except Exception:
                     pass
                 await event.answer("İptal edildi")
-                await event.edit("**İptal edildi**\n\nHesap eklenmedi.")
+                await say(event, "**İptal edildi**\n\nHesap eklenmedi.", edit=True)
                 return
             if action == "back":
                 d["digits"] = d["digits"][:-1]
@@ -849,21 +956,114 @@ def register(bot):
                 d["digits"] += action
             if len(d["digits"]) >= CODE_LEN:
                 await event.answer("Kontrol ediliyor")
-                await event.edit(code_prompt(d["digits"]))
+                await say(event, code_prompt(d["digits"]), edit=True)
                 await submit_code(event, uid, d, d["digits"], True)
                 return
             await event.answer()
-            await event.edit(code_prompt(d["digits"]), buttons=keypad())
+            await say(event, code_prompt(d["digits"]), buttons=keypad(), edit=True)
             return
 
         if data == b"home":
             await event.answer()
             await show_panel(event, edit=True)
 
+        # ---- admin
+        elif data == b"ad:menu":
+            await event.answer()
+            await say(event, admin_text(), buttons=admin_buttons(), edit=True)
+
+        elif data == b"ad:gen":
+            rows = [
+                [Button.inline("{} · {} gün".format(v["label"], v["days"] or "∞"), "ad:p:{}".format(k).encode())]
+                for k, v in PLANS.items()
+            ]
+            rows.append([Button.inline("Geri", b"ad:menu")])
+            await event.answer()
+            await say(event, "**Anahtar Üret**\n\nPlan seç.", buttons=rows, edit=True)
+
+        elif data.startswith(b"ad:p:"):
+            plan = data.split(b":")[2].decode()
+            if plan not in PLANS:
+                await event.answer("Bilinmeyen plan", alert=True)
+                return
+            STATE[uid] = ("key_count", {"plan": plan})
+            await event.answer()
+            await say(
+                event,
+                "**Anahtar Üret**\n\nPlan · {}\n\nKaç anahtar? (1-{})".format(PLANS[plan]["label"], MAX_KEY_BATCH),
+                edit=True,
+            )
+
+        elif data == b"ad:keys":
+            store = load_store()
+            if not store["keys"]:
+                await event.answer("Henüz anahtar yok", alert=True)
+                return
+            rows = []
+            for i, r in enumerate(reversed(store["keys"][-12:])):
+                idx = len(store["keys"]) - 1 - i
+                mark = "iptal" if r["key"] in store["revoked"] else r["plan"]
+                rows.append([
+                    Button.inline("sil · {} · {}".format(mark, short_key(r["key"])), "ad:del:{}".format(idx).encode())
+                ])
+            rows.append([Button.inline("Geri", b"ad:menu")])
+            await event.answer()
+            await say(
+                event,
+                "**Anahtarlar**\n\nToplam · {} · İptal · {}\nSilinen anahtar anında geçersizleşir.".format(
+                    len(store["keys"]), len(store["revoked"])
+                ),
+                buttons=rows,
+                edit=True,
+            )
+
+        elif data.startswith(b"ad:del:"):
+            idx = int(data.split(b":")[2])
+            store = load_store()
+            if 0 <= idx < len(store["keys"]):
+                row = store["keys"].pop(idx)
+                if row["key"] not in store["revoked"]:
+                    store["revoked"].append(row["key"])
+                save_store(store)
+                if (license_now() or {}).get("key") == row["key"]:
+                    pass
+            await event.answer("İptal edildi")
+            await say(event, "**Anahtarlar**\n\nİptal · {}".format(len(load_store()["revoked"])), edit=True)
+
+        elif data == b"ad:clear":
+            store = load_store()
+            store["revoked"] = []
+            save_store(store)
+            await event.answer("İptal listesi temizlendi")
+            await say(event, admin_text(), buttons=admin_buttons(), edit=True)
+
+        elif data == b"ad:emoji":
+            rows = []
+            for slot in EMOJI_SLOTS:
+                alt, doc = emoji_for(slot)
+                rows.append([
+                    Button.inline("{} · {}".format(slot, "premium" if doc else "düz"), "ad:e:{}".format(slot).encode())
+                ])
+            rows.append([Button.inline("Geri", b"ad:menu")])
+            await event.answer()
+            await say(
+                event,
+                "**Emoji Ayarları**\n\nYuva seç, sonra premium emoji gönder.\nDüz emoji de kabul edilir.",
+                buttons=rows,
+                edit=True,
+            )
+
+        elif data.startswith(b"ad:e:"):
+            slot = data.split(b":")[2].decode()
+            STATE[uid] = ("emoji", {"slot": slot})
+            await event.answer()
+            await say(event, "**{}** yuvası\n\nEmojiyi gönder.".format(slot), edit=True)
+
+        # ---- lisans
         elif data == b"l:menu":
             await event.answer()
             text, rows = license_menu()
-            await event.edit(text, buttons=rows)
+            await say(event, text, buttons=rows, edit=True)
 
         elif data == b"l:gen":
             rows = [
@@ -872,7 +1072,7 @@ def register(bot):
             ]
             rows.append([Button.inline("Geri", b"l:menu")])
             await event.answer()
-            await event.edit("**Anahtar Üret**\n\nPlan seç.", buttons=rows)
+            await say(event, "**Anahtar Üret**\n\nPlan seç.", buttons=rows, edit=True)
 
         elif data.startswith(b"l:p:"):
             plan = data.split(b":")[2].decode()
@@ -881,34 +1081,23 @@ def register(bot):
                 return
             STATE[uid] = ("key_count", {"plan": plan})
             await event.answer()
-            await event.edit(
-                "**Anahtar Üret**\n\nPlan · {}\n\nKaç anahtar? (1-{})".format(
-                    PLANS[plan]["label"], MAX_KEY_BATCH
-                )
+            await say(
+                event,
+                "**Anahtar Üret**\n\nPlan · {}\n\nKaç anahtar? (1-{})".format(PLANS[plan]["label"], MAX_KEY_BATCH),
+                edit=True,
             )
 
-        elif data == b"l:list":
-            rows = load_keys()[-20:]
-            if not rows:
-                await event.answer("Henüz anahtar üretilmedi", alert=True)
-                return
-            lines = []
-            for r in reversed(rows):
-                gun = time.strftime("%d.%m", time.localtime(r["created"]))
-                lines.append("{} · {} · {}".format(gun, r["plan"], short_key(r["key"])))
+        elif data == b"l:load":
+            STATE[uid] = ("license", {})
             await event.answer()
-            await event.edit(
-                "**Üretilen Anahtarlar**\n\n`{}`\n\nToplam · {}".format(
-                    "\n".join(lines), len(load_keys())
-                ),
-                buttons=[[Button.inline("Geri", b"l:menu")]],
-            )
+            await say(event, "**Lisans Yükle**\n\nAnahtarı olduğu gibi gönder.", buttons=[[Button.inline("Geri", b"l:menu")]], edit=True)
 
         elif data == b"l:verify":
             STATE[uid] = ("key_verify", {})
             await event.answer()
-            await event.edit("**Anahtar Doğrula**\n\nAnahtarı gönder.", buttons=[[Button.inline("Geri", b"l:menu")]])
+            await say(event, "**Doğrula**\n\nAnahtarı gönder.", buttons=[[Button.inline("Geri", b"l:menu")]], edit=True)
 
+        # ---- yayın
         elif data == b"x:toggle":
             if not license_now():
                 await event.answer("Lisans yok", alert=True)
@@ -933,7 +1122,7 @@ def register(bot):
 
         elif data == b"i:log":
             await event.answer()
-            await event.respond(await tail_log())
+            await say(event, await tail_log())
 
         elif data == b"a:add":
             lic = license_now()
@@ -945,9 +1134,10 @@ def register(bot):
                 return
             STATE[uid] = ("phone", {})
             await event.answer()
-            await event.respond(
+            await say(
+                event,
                 "**Hesap Ekle**\n\nTelefon numarasını uluslararası formatta gönder.\n"
-                "Örnek · `+905551112233`\n\nKod Telegram uygulamana gelir."
+                "Örnek · `+905551112233`\n\nKod Telegram uygulamana gelir.",
             )
 
         elif data == b"a:list":
@@ -961,14 +1151,15 @@ def register(bot):
                 ])
             rows.append([Button.inline("Panele dön", b"home")])
             await event.answer()
-            await event.edit("**Hesaplar**\n\nSeç.", buttons=rows)
+            await say(event, "**Hesaplar**\n\nSeç.", buttons=rows, edit=True)
 
         elif data == b"m:set":
             STATE[uid] = ("message", {})
             await event.answer()
-            await event.respond(
+            await say(
+                event,
                 "**Mesaj Ayarla**\n\nYayınlanacak mesajı gönder.\n"
-                "Metin, caption, fotoğraf, video, forward ve premium emoji desteklenir."
+                "Metin, caption, fotoğraf, video, forward ve premium emoji desteklenir.",
             )
 
         elif data == b"m:prev":
@@ -983,21 +1174,17 @@ def register(bot):
                 else:
                     await BOT.send_message(uid, text, formatting_entities=ents, link_preview=True)
             except Exception as e:
-                await event.respond("Önizleme hatası · {}".format(e))
+                await say(event, "Önizleme hatası · {}".format(e))
 
         elif data == b"s:int":
             STATE[uid] = ("interval", {})
             await event.answer()
-            await event.respond(
-                "**Aralık**\n\nDakika cinsinden gönderim aralığı.\nSınır · {}-{} dk".format(
-                    MIN_INTERVAL, MAX_INTERVAL
-                )
-            )
+            await say(event, "**Aralık**\n\nDakika cinsinden.\nSınır · {}-{} dk".format(MIN_INTERVAL, MAX_INTERVAL))
 
         elif data == b"s:delay":
             STATE[uid] = ("delay", {})
             await event.answer()
-            await event.respond("**Gecikme**\n\nGrup arası bekleme, saniye.\nÖrnek · `2-4`")
+            await say(event, "**Gecikme**\n\nGrup arası bekleme, saniye.\nÖrnek · `2-4`")
 
         elif data == b"b:list":
             rows = [[Button.inline("Ekle", b"b:add"), Button.inline("Temizle", b"b:clear")]]
@@ -1005,19 +1192,17 @@ def register(bot):
                 rows.append([Button.inline("sil · {}".format(chat), "b:del:{}".format(i).encode())])
             rows.append([Button.inline("Panele dön", b"home")])
             await event.answer()
-            await event.edit(
-                "**Kara Liste**\n\nGönderim yapılmayacak gruplar.\nKayıt · {}".format(
-                    len(CFG.get("blacklist", []))
-                ),
+            await say(
+                event,
+                "**Kara Liste**\n\nGönderim yapılmayacak gruplar.\nKayıt · {}".format(len(CFG.get("blacklist", []))),
                 buttons=rows,
+                edit=True,
             )
 
         elif data == b"b:add":
             STATE[uid] = ("blacklist", {})
             await event.answer()
-            await event.respond(
-                "**Kara Liste**\n\nGrup ID'si veya @kullanıcıadı gönder, ya da gruptan bir mesaj forward'la."
-            )
+            await say(event, "**Kara Liste**\n\nGrup ID'si veya @kullanıcıadı gönder, ya da gruptan mesaj forward'la.")
 
         elif data == b"b:clear":
             CFG["blacklist"] = []
@@ -1031,7 +1216,7 @@ def register(bot):
                 CFG["blacklist"].pop(idx)
                 save_cfg()
             await event.answer("Silindi")
-            await event.edit("**Kara Liste**\n\nKayıt · {}".format(len(CFG.get("blacklist", []))))
+            await say(event, "**Kara Liste**\n\nKayıt · {}".format(len(CFG.get("blacklist", []))), edit=True)
 
         elif data.startswith(b"acc:t:"):
             idx = int(data.split(b":")[2])
@@ -1065,11 +1250,11 @@ def register(bot):
                 [Button.inline("Panele dön", b"home")],
             ]
             await event.answer()
-            await event.edit(
-                "**Hesap**\n\nAd · {}\nTelefon · {}\nGönderim · {}\nHata · {}".format(
-                    a.name, a.phone, a.sent, a.failed
-                ),
+            await say(
+                event,
+                "**Hesap**\n\nAd · {}\nTelefon · {}\nGönderim · {}\nHata · {}".format(a.name, a.phone, a.sent, a.failed),
                 buttons=rows,
+                edit=True,
             )
 
     @bot.on(events.NewMessage())
@@ -1084,10 +1269,10 @@ def register(bot):
             try:
                 rec = activate(text)
             except Exception as e:
-                await event.respond("**Geçersiz anahtar**\n\n{}".format(e))
+                await say(event, "**Geçersiz anahtar**\n\n{}".format(e))
                 return
             STATE.pop(uid, None)
-            await event.respond("**Lisans aktif**\n\n" + license_line(rec))
+            await say(event, "**Lisans aktif**\n\n" + license_line(rec))
             await show_panel(event)
             return
 
@@ -1095,10 +1280,10 @@ def register(bot):
             if text == "/set":
                 replied = await event.get_reply_message()
                 if not replied:
-                    await event.respond("**Mesaj Ayarla**\n\nBir mesaja reply atarak `/set` yaz.")
+                    await say(event, "**Mesaj Ayarla**\n\nBir mesaja reply atarak `/set` yaz.")
                     return
                 ok = await capture(replied)
-                await event.respond("Mesaj alındı." if ok else "Mesajda içerik yok.")
+                await say(event, "Mesaj alındı." if ok else "Mesajda içerik yok.")
                 if ok:
                     await show_panel(event)
             return
@@ -1112,16 +1297,16 @@ def register(bot):
             except Exception as e:
                 await client.disconnect()
                 STATE.pop(uid, None)
-                await event.respond("**Kod istenemedi**\n\n{}".format(e))
+                await say(event, "**Kod istenemedi**\n\n{}".format(e))
                 return
             d = {"client": client, "phone": phone, "hash": sent.phone_code_hash, "digits": ""}
             STATE[uid] = ("code", d)
-            await event.respond(code_prompt(""), buttons=keypad())
+            await say(event, code_prompt(""), buttons=keypad())
 
         elif state == "code":
             digits = "".join(ch for ch in text if ch.isdigit())
             if not digits:
-                await event.respond("Rakam gir ya da tuş takımını kullan.")
+                await say(event, "Rakam gir ya da tuş takımını kullan.")
                 return
             await submit_code(event, uid, data, digits, False)
 
@@ -1129,7 +1314,7 @@ def register(bot):
             try:
                 await data["client"].sign_in(password=text)
             except PasswordHashInvalidError:
-                await event.respond("**Şifre yanlış**\n\nTekrar dene.")
+                await say(event, "**Şifre yanlış**\n\nTekrar dene.")
                 return
             await finalize(event, data)
 
@@ -1137,13 +1322,14 @@ def register(bot):
             ok = await capture(event.message)
             STATE.pop(uid, None)
             if not ok:
-                await event.respond("İçerik bulunamadı, tekrar dene.")
+                await say(event, "İçerik bulunamadı, tekrar dene.")
                 return
             m = get_message()
-            await event.respond(
+            await say(
+                event,
                 "**Mesaj kaydedildi**\n\nPremium emoji · {}\nMedya · {}".format(
                     count_premium(m.get("entities")), "var" if m.get("media") else "yok"
-                )
+                ),
             )
             await show_panel(event)
 
@@ -1151,31 +1337,31 @@ def register(bot):
             try:
                 val = int(text)
             except ValueError:
-                await event.respond("Sayı gir.")
+                await say(event, "Sayı gir.")
                 return
             if not (MIN_INTERVAL <= val <= MAX_INTERVAL):
-                await event.respond("Sınır · {}-{} dk".format(MIN_INTERVAL, MAX_INTERVAL))
+                await say(event, "Sınır · {}-{} dk".format(MIN_INTERVAL, MAX_INTERVAL))
                 return
             CFG["interval_minutes"] = val
             save_cfg()
             STATE.pop(uid, None)
-            await event.respond("**Aralık güncellendi**\n\n{} dk".format(val))
+            await say(event, "**Aralık güncellendi**\n\n{} dk".format(val))
             await show_panel(event)
 
         elif state == "delay":
             try:
                 lo, hi = [float(x) for x in text.replace(",", "-").split("-")]
             except Exception:
-                await event.respond("Örnek · `2-4`")
+                await say(event, "Örnek · `2-4`")
                 return
             if lo <= 0 or hi < lo:
-                await event.respond("Geçersiz aralık.")
+                await say(event, "Geçersiz aralık.")
                 return
             CFG["delay_min"] = lo
             CFG["delay_max"] = hi
             save_cfg()
             STATE.pop(uid, None)
-            await event.respond("**Gecikme güncellendi**\n\n{}-{} sn".format(lo, hi))
+            await say(event, "**Gecikme güncellendi**\n\n{}-{} sn".format(lo, hi))
             await show_panel(event)
 
         elif state == "blacklist":
@@ -1188,42 +1374,64 @@ def register(bot):
                 try:
                     chat_id = (await event.client.get_entity(text)).id
                 except Exception:
-                    await event.respond("Bulunamadı. ID gönder ya da forward'la.")
+                    await say(event, "Bulunamadı. ID gönder ya da forward'la.")
                     return
             if chat_id not in CFG["blacklist"]:
                 CFG["blacklist"].append(chat_id)
                 save_cfg()
             STATE.pop(uid, None)
-            await event.respond("**Kara listeye eklendi**\n\n{}".format(chat_id))
+            await say(event, "**Kara listeye eklendi**\n\n{}".format(chat_id))
             await show_panel(event)
+
+        elif state == "emoji":
+            slot = data.get("slot")
+            got = apply_emoji(event.message)
+            if not got:
+                await say(event, "Emoji bulunamadı, tekrar dene.")
+                return
+            alt, doc = got
+            CFG["emoji"][slot] = {"alt": alt, "id": doc}
+            save_cfg()
+            STATE.pop(uid, None)
+            await say(
+                event,
+                "**Yuva güncellendi**\n\nSlot · {}\nTür · {}\nAlt · {}".format(
+                    slot, "premium" if doc else "düz", alt
+                ),
+            )
+            await say(event, admin_text(), buttons=admin_buttons())
 
         elif state == "key_count":
             try:
                 n = int(text)
             except ValueError:
-                await event.respond("Sayı gir.")
+                await say(event, "Sayı gir.")
                 return
             if not (1 <= n <= MAX_KEY_BATCH):
-                await event.respond("1-{} arası olmalı.".format(MAX_KEY_BATCH))
+                await say(event, "1-{} arası olmalı.".format(MAX_KEY_BATCH))
                 return
             plan = data["plan"]
             spec = PLANS[plan]
+            store = load_store()
             keys = []
             for _ in range(n):
                 key = make_key(plan)
                 info = verify_key(key)
-                save_key(key, plan, int(info["s"]), int(info["e"]))
+                store["keys"].append(
+                    {"key": key, "plan": plan, "slots": int(info["s"]), "exp": int(info["e"]), "created": int(time.time())}
+                )
                 keys.append(key)
+            save_store(store)
             STATE.pop(uid, None)
-            await event.respond(
-                "**{} anahtar üretildi**\n\nPlan · {}\nSlot · {}\nSüre · {}\n\n`{}`\n\n"
-                "Süre üretim anından işler.".format(
+            await say(
+                event,
+                "**{} anahtar üretildi**\n\nPlan · {}\nSlot · {}\nSüre · {}\n\n`{}`\n\nSüre üretim anından işler.".format(
                     n,
                     spec["label"],
                     spec["slots"],
                     "sınırsız" if not spec["days"] else "{} gün".format(spec["days"]),
                     "\n".join(keys),
-                )
+                ),
             )
 
         elif state == "key_verify":
@@ -1231,15 +1439,17 @@ def register(bot):
             try:
                 info = verify_key(text)
             except Exception as e:
-                await event.respond("**Geçersiz**\n\n{}".format(e))
+                await say(event, "**Geçersiz**\n\n{}".format(e))
                 return
             exp = info.get("e") or 0
-            await event.respond(
-                "**Geçerli anahtar**\n\nPlan · {}\nSlot · {}\nKalan · {}".format(
+            await say(
+                event,
+                "**Geçerli anahtar**\n\nPlan · {}\nSlot · {}\nKalan · {}\nİptal · {}".format(
                     PLANS.get(info["p"], {}).get("label", info["p"]),
                     info["s"],
                     "sınırsız" if not exp else "{} gün".format(max(0, (exp - int(time.time())) // 86400)),
-                )
+                    "evet" if is_revoked(text) else "hayır",
+                ),
             )
 
 
