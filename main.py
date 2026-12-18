@@ -1,158 +1,90 @@
-
-import logging
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, MessageEntity
-from telegram.ext import (
-    ApplicationBuilder,
-    CommandHandler,
-    MessageHandler,
-    ContextTypes,
-    filters
+# pip install aiogram
+import asyncio
+from aiogram import Bot, Dispatcher, F
+from aiogram.filters import CommandStart, Command
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import (
+    Message, MessageEntity, InlineKeyboardMarkup,
+    InlineKeyboardButton, LinkPreviewOptions,
 )
 
-# AYARLAR
-TOKEN = "9168047551:AAEkdh1tgCjGBEchA_DYhOs6Ix6EtVzn7n8"
-ADMIN_ID = 9195108334
-CHANNEL_ID = "@ozelmakam"
+BOT_TOKEN = "9168047551:AAEkdh1tgCjGBEchA_DYhOs6Ix6EtVzn7n8"        # @BotFather'dan
+CHANNEL_ID = "@ozelmakam"             # veya -100xxxxxxxxxx
+ADMIN_IDS = {9195108334}               # botu kullanabilecek kişilerin ID'leri
 
-logging.basicConfig(level=logging.INFO)
-
-# Kullanıcıların işlem aşamaları
-users = {}
+bot = Bot(BOT_TOKEN)                  # parse_mode kullanmıyoruz, entity kullanıyoruz
+dp = Dispatcher()
 
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID:
-        return
+class Post(StatesGroup):
+    text = State()
+    button_text = State()
+    button_url = State()
 
-    await update.message.reply_text(
-        "KAİZEN MESAJ PANELİ\n\n"
-        "/panel - Yeni kanal mesajı hazırla\n"
-        "/iptal - İşlemi iptal et"
+
+def is_admin(m: Message) -> bool:
+    return m.from_user.id in ADMIN_IDS
+
+
+@dp.message(CommandStart(), is_admin)
+@dp.message(Command("yeni"), is_admin)
+async def start(m: Message, state: FSMContext):
+    await state.clear()
+    await state.set_state(Post.text)
+    await m.answer(
+        "1/3 – Mesajını gönder.\n"
+        "Premium emoji, kalın, italik vb. biçimler korunur."
     )
 
 
-async def panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID:
+@dp.message(Post.text, F.text)
+async def get_text(m: Message, state: FSMContext):
+    entities = [e.model_dump(mode="json", exclude_none=True) for e in (m.entities or [])]
+    await state.update_data(text=m.text, entities=entities)
+    await state.set_state(Post.button_text)
+    await m.answer("2/3 – Buton yazısını gönder.")
+
+
+@dp.message(Post.button_text, F.text)
+async def get_btn_text(m: Message, state: FSMContext):
+    await state.update_data(button_text=m.text)
+    await state.set_state(Post.button_url)
+    await m.answer("3/3 – Buton linkini gönder (https://t.me/kanaladi).")
+
+
+@dp.message(Post.button_url, F.text)
+async def get_url(m: Message, state: FSMContext):
+    url = m.text.strip()
+    if url.startswith("@"):
+        url = "https://t.me/" + url[1:]
+    if not url.startswith(("https://", "http://", "tg://")):
+        await m.answer("Link https:// ile başlamalı. Tekrar gönder.")
         return
 
-    users[ADMIN_ID] = {"step": 1}
+    data = await state.get_data()
+    entities = [MessageEntity.model_validate(e) for e in data["entities"]]
+    kb = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=data["button_text"], url=url)]
+    ])
 
-    await update.message.reply_text(
-        "1/3 - Kanalda paylaşılacak mesajı gönder.\n\n"
-        "Premium emojilerini doğrudan Telegram'dan ekleyebilirsin."
-    )
-
-
-async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID:
-        return
-
-    users.pop(ADMIN_ID, None)
-    await update.message.reply_text("İşlem iptal edildi.")
-
-
-async def receive(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if update.effective_user.id != ADMIN_ID:
-        return
-
-    if ADMIN_ID not in users:
-        return
-
-    state = users[ADMIN_ID]
-    message = update.effective_message
-
-    if state["step"] == 1:
-        if not message.text:
-            await message.reply_text("Lütfen metin mesajı gönder.")
-            return
-
-        state["text"] = message.text
-
-        # Gelen mesajdaki biçimlendirme ve özel emoji bilgileri
-        state["entities"] = [
-            MessageEntity(
-                type=e.type,
-                offset=e.offset,
-                length=e.length,
-                url=e.url,
-                user=e.user,
-                language=e.language,
-                custom_emoji_id=e.custom_emoji_id
-            )
-            for e in (message.entities or [])
-        ]
-
-        state["step"] = 2
-
-        await message.reply_text(
-            "2/3 - Buton üzerinde yazacak metni gönder."
+    try:
+        await bot.send_message(
+            CHANNEL_ID,
+            data["text"],
+            entities=entities or None,
+            reply_markup=kb,
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
         )
-
-    elif state["step"] == 2:
-        if not message.text:
-            await message.reply_text("Buton yazısı metin olmalı.")
-            return
-
-        state["button"] = message.text
-        state["step"] = 3
-
-        await message.reply_text(
-            "3/3 - Butona tıklanınca açılacak bağlantıyı gönder.\n\n"
-            "Örnek: https://t.me/pythonuzmani"
-        )
-
-    elif state["step"] == 3:
-        link = message.text.strip() if message.text else ""
-
-        if not link.startswith(("https://", "http://")):
-            await message.reply_text(
-                "Geçerli bir bağlantı gönder. Örnek: https://t.me/pythonuzmani"
-            )
-            return
-
-        keyboard = InlineKeyboardMarkup([
-            [InlineKeyboardButton(
-                state["button"],
-                url=link
-            )]
-        ])
-
-        try:
-            sent = await context.bot.send_message(
-                chat_id=CHANNEL_ID,
-                text=state["text"],
-                entities=state["entities"],
-                reply_markup=keyboard
-            )
-
-            await message.reply_text(
-                "✅ Mesaj kanala gönderildi!\n"
-                f"Mesaj ID: {sent.message_id}"
-            )
-
-        except Exception as e:
-            logging.exception("Gönderim hatası")
-            await message.reply_text(
-                f"❌ Gönderim başarısız:\n{e}"
-            )
-
-        users.pop(ADMIN_ID, None)
+        await m.answer("Kanala gönderildi ✅  Yeni gönderi için /yeni")
+    except Exception as e:
+        await m.answer(f"Gönderilemedi: {e}")
+    await state.clear()
 
 
-def main():
-    app = ApplicationBuilder().token(TOKEN).build()
-
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("panel", panel))
-    app.add_handler(CommandHandler("iptal", cancel))
-
-    app.add_handler(
-        MessageHandler(filters.TEXT & ~filters.COMMAND, receive)
-    )
-
-    print("KAİZEN panel aktif!")
-    app.run_polling()
+async def main():
+    await dp.start_polling(bot)
 
 
 if __name__ == "__main__":
-    main()
+    asyncio.run(main())
