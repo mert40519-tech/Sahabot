@@ -6,6 +6,8 @@ Telegram Toplu Mesaj Botu
 - Premium emoji destekli mesaj yayını
 - Kara liste, süre ayarı, başlat/durdur
 """
+from __future__ import annotations
+
 import asyncio
 import json
 import logging
@@ -48,6 +50,7 @@ DEFAULTS = {
     "blacklist": [],
 }
 
+
 # ---------------------------------------------------------------- config
 
 def load_cfg():
@@ -66,6 +69,7 @@ def save_cfg():
 
 CFG = load_cfg()
 
+
 # ---------------------------------------------------------------- accounts
 
 class Account:
@@ -79,10 +83,15 @@ class Account:
         self.task = None
 
     def as_dict(self):
-        return {"name": self.name, "phone": self.phone, "session": self.session, "enabled": self.enabled}
+        return {
+            "name": self.name,
+            "phone": self.phone,
+            "session": self.session,
+            "enabled": self.enabled,
+        }
 
 
-ACCOUNTS: list[Account] = []
+ACCOUNTS = []
 
 
 def load_accounts():
@@ -93,12 +102,15 @@ def load_accounts():
 
 
 def save_accounts():
-    ACC_PATH.write_text(json.dumps([a.as_dict() for a in ACCOUNTS], ensure_ascii=False, indent=2), "utf-8")
+    ACC_PATH.write_text(
+        json.dumps([a.as_dict() for a in ACCOUNTS], ensure_ascii=False, indent=2), "utf-8"
+    )
 
 
 RUNNING = False
-STATE = {}          # user_id -> (state_name, data)
-BOT: TelegramClient | None = None
+STATE = {}
+BOT = None
+
 
 # ---------------------------------------------------------------- entities
 
@@ -131,13 +143,15 @@ def build_entities():
 
 # ---------------------------------------------------------------- broadcast
 
-async def broadcast(acc: Account):
+async def broadcast(acc):
     text = CFG["message"]["text"]
     if not text:
         return 0, 0, "Mesaj ayarlı değil"
+
     entities = build_entities()
     blacklist = set(int(x) for x in CFG["blacklist"])
-    sent = failed = 0
+    sent = 0
+    failed = 0
 
     async for dialog in acc.client.iter_dialogs():
         if not dialog.is_group:
@@ -177,7 +191,7 @@ async def notify(msg):
             pass
 
 
-async def worker(acc: Account):
+async def worker(acc):
     while True:
         try:
             interval = max(CFG["min_interval"], CFG["interval_minutes"]) * 60
@@ -191,12 +205,14 @@ async def worker(acc: Account):
             acc.last_sent = time.time()
             sent, failed, err = await broadcast(acc)
             await notify(
-                f"**{acc.name}** turu bitti.\nGönderildi: {sent} | Hata: {failed}"
-                + (f"\n{err}" if err else "")
+                "**{}** turu bitti.\nGönderildi: {} | Hata: {}".format(acc.name, sent, failed)
+                + ("\n" + err if err else "")
             )
         except AuthKeyUnregisteredError:
             acc.enabled = False
-            await notify(f"**{acc.name}** oturumu düştü, pasife alındı.")
+            await notify("**{}** oturumu düştü, pasife alındı.".format(acc.name))
+        except asyncio.CancelledError:
+            raise
         except Exception as e:
             log.exception("worker hatası: %s", e)
             await asyncio.sleep(10)
@@ -219,12 +235,21 @@ def panel_text():
     emoji = sum(1 for e in CFG["message"]["entities"] if e["_"] == "MessageEntityCustomEmoji")
     return (
         "**Toplu Mesaj Paneli**\n\n"
-        f"Durum: {'🟢 çalışıyor' if RUNNING else '🔴 durdu'}\n"
-        f"Süre: {CFG['interval_minutes']} dk (min {CFG['min_interval']})\n"
-        f"Hesap: {len(ACCOUNTS)}/{CFG['max_accounts']}\n"
-        f"Kara liste: {len(CFG['blacklist'])} grup\n"
-        f"Mesaj: {preview}\n"
-        f"Premium emoji: {emoji}"
+        "Durum: {}\n"
+        "Süre: {} dk (min {})\n"
+        "Hesap: {}/{}\n"
+        "Kara liste: {} grup\n"
+        "Mesaj: {}\n"
+        "Premium emoji: {}"
+    ).format(
+        "🟢 çalışıyor" if RUNNING else "🔴 durdu",
+        CFG["interval_minutes"],
+        CFG["min_interval"],
+        len(ACCOUNTS),
+        CFG["max_accounts"],
+        len(CFG["blacklist"]),
+        preview,
+        emoji,
     )
 
 
@@ -233,30 +258,21 @@ def panel_buttons():
         [Button.inline("Hesap Ekle", b"add"), Button.inline("Hesaplar", b"list")],
         [Button.inline("Mesaj Ayarla", b"msg"), Button.inline("Süre", b"int")],
         [Button.inline("Kara Liste", b"bl")],
+        [Button.inline("Durdur" if RUNNING else "Başlat", b"toggle")],
     ]
-    rows.append([Button.inline("Durdur" if RUNNING else "Başlat", b"toggle")])
     return rows
 
 
 async def panel(event, edit=False):
-    text, btns = panel_text(), panel_buttons()
+    text = panel_text()
+    btns = panel_buttons()
     if edit:
         await event.edit(text, buttons=btns)
     else:
         await event.respond(text, buttons=btns)
 
 
-# ---------------------------------------------------------------- komutlar
-
-@BOT_placeholder := events  # noqa (sıralama için)
-async def _noop():
-    pass
-
-
-@events.register
-async def unused():
-    pass
-
+# ---------------------------------------------------------------- handler'lar
 
 def register_handlers(bot):
     @bot.on(events.NewMessage(pattern=r"^/start$"))
@@ -267,13 +283,13 @@ def register_handlers(bot):
 
     @bot.on(events.CallbackQuery())
     async def cb(event):
+        global RUNNING
         if event.sender_id != CFG["owner_id"]:
             return
         data = event.data
         uid = event.sender_id
 
         if data == b"toggle":
-            global RUNNING
             RUNNING = not RUNNING
             if RUNNING:
                 for a in ACCOUNTS:
@@ -287,7 +303,7 @@ def register_handlers(bot):
 
         elif data == b"add":
             if len(ACCOUNTS) >= CFG["max_accounts"]:
-                await event.answer(f"Sınır: {CFG['max_accounts']} hesap", alert=True)
+                await event.answer("Sınır: {} hesap".format(CFG["max_accounts"]), alert=True)
                 return
             STATE[uid] = ("phone", {})
             await event.respond("Telefon numarası (uluslararası, örn +905551112233):")
@@ -296,7 +312,10 @@ def register_handlers(bot):
             if not ACCOUNTS:
                 await event.answer("Hesap yok", alert=True)
                 return
-            rows = [[Button.inline(f"{'✅' if a.enabled else '⏸'} {a.name}", f"acc:{i".encode())] for i, a in enumerate(ACCOUNTS)]
+            rows = []
+            for i, a in enumerate(ACCOUNTS):
+                mark = "✅" if a.enabled else "⏸"
+                rows.append([Button.inline("{} {}".format(mark, a.name), "acc:{}".format(i).encode())])
             await event.respond("Hesabı seç:", buttons=rows)
 
         elif data == b"msg":
@@ -307,19 +326,17 @@ def register_handlers(bot):
 
         elif data == b"int":
             STATE[uid] = ("interval", {})
-            await event.respond(f"Yeni süre (dakika, min {CFG['min_interval']}):")
+            await event.respond("Yeni süre (dakika, min {}):".format(CFG["min_interval"]))
 
         elif data == b"bl":
             rows = [[Button.inline("Ekle", b"bl_add"), Button.inline("Temizle", b"bl_clear")]]
             for i, chat in enumerate(CFG["blacklist"]):
-                rows.append([Button.inline(f"❌ {chat}", f"bl_del:{i}".encode())])
-            await event.respond(f"Kara liste ({len(CFG['blacklist'])}):", buttons=rows)
+                rows.append([Button.inline("❌ {}".format(chat), "bl_del:{}".format(i).encode())])
+            await event.respond("Kara liste ({}):".format(len(CFG["blacklist"])), buttons=rows)
 
         elif data == b"bl_add":
             STATE[uid] = ("blacklist", {})
-            await event.respond(
-                "Grup ID'si / @kullanıcıadı gönder ya da gruptan bir mesajı forward'la."
-            )
+            await event.respond("Grup ID'si / @kullanıcıadı gönder ya da gruptan bir mesajı forward'la.")
 
         elif data == b"bl_clear":
             CFG["blacklist"] = []
@@ -332,8 +349,30 @@ def register_handlers(bot):
             if 0 <= idx < len(CFG["blacklist"]):
                 CFG["blacklist"].pop(idx)
                 save_cfg()
-            await event.edit(f"Kara liste ({len(CFG['blacklist'])}):")
+            await event.edit("Kara liste ({}):".format(len(CFG["blacklist"])))
             await panel(event)
+
+        elif data.startswith(b"acc_t:"):
+            idx = int(data.split(b":")[1])
+            if 0 <= idx < len(ACCOUNTS):
+                ACCOUNTS[idx].enabled = not ACCOUNTS[idx].enabled
+                save_accounts()
+            await event.answer("Değişti")
+
+        elif data.startswith(b"acc_d:"):
+            idx = int(data.split(b":")[1])
+            if 0 <= idx < len(ACCOUNTS):
+                a = ACCOUNTS.pop(idx)
+                if a.task:
+                    a.task.cancel()
+                if a.client:
+                    try:
+                        await a.client.log_out()
+                    except Exception:
+                        pass
+                save_accounts()
+            await event.answer("Hesap silindi")
+            await panel(event, edit=True)
 
         elif data.startswith(b"acc:"):
             idx = int(data.split(b":")[1])
@@ -341,30 +380,10 @@ def register_handlers(bot):
                 return
             a = ACCOUNTS[idx]
             rows = [
-                [Button.inline("Pasife al" if a.enabled else "Aktif et", f"acc_t:{idx}".encode())],
-                [Button.inline("Sil", f"acc_d:{idx}".encode())],
+                [Button.inline("Pasife al" if a.enabled else "Aktif et", "acc_t:{}".format(idx).encode())],
+                [Button.inline("Sil", "acc_d:{}".format(idx).encode())],
             ]
-            await event.respond(f"{a.name} — {a.phone}", buttons=rows)
-
-        elif data.startswith(b"acc_t:"):
-            idx = int(data.split(b":")[1])
-            ACCOUNTS[idx].enabled = not ACCOUNTS[idx].enabled
-            save_accounts()
-            await event.answer("Değişti")
-
-        elif data.startswith(b"acc_d:"):
-            idx = int(data.split(b":")[1])
-            a = ACCOUNTS.pop(idx)
-            if a.task:
-                a.task.cancel()
-            if a.client:
-                try:
-                    await a.client.log_out()
-                except Exception:
-                    pass
-            save_accounts()
-            await event.answer("Hesap silindi")
-            await panel(event, edit=True)
+            await event.respond("{} — {}".format(a.name, a.phone), buttons=rows)
 
     @bot.on(events.NewMessage())
     async def router(event):
@@ -377,7 +396,6 @@ def register_handlers(bot):
             return
         uid = event.sender_id
 
-        # ---- telefon
         if state == "phone":
             phone = event.text.strip().replace(" ", "")
             client = TelegramClient(StringSession(), CFG["api_id"], CFG["api_hash"])
@@ -387,16 +405,15 @@ def register_handlers(bot):
             except Exception as e:
                 await client.disconnect()
                 STATE.pop(uid, None)
-                await event.respond(f"Kod istenemedi: {e}")
+                await event.respond("Kod istenemedi: {}".format(e))
                 return
             STATE[uid] = ("code", {"client": client, "phone": phone, "hash": sent.phone_code_hash})
             await event.respond("Telegram'a gelen kodu yaz:")
 
-        # ---- kod
         elif state == "code":
-            data["client"]: TelegramClient
+            client = data["client"]
             try:
-                await data["client"].sign_in(
+                await client.sign_in(
                     phone=data["phone"],
                     code=event.text.strip(),
                     phone_code_hash=data["hash"],
@@ -410,39 +427,35 @@ def register_handlers(bot):
                 return
             except PhoneCodeExpiredError:
                 STATE.pop(uid, None)
-                await data["client"].disconnect()
+                await client.disconnect()
                 await event.respond("Kodun süresi doldu, tekrar ekle.")
                 return
             await finalize(event, data)
 
-        # ---- 2fa
         elif state == "password":
+            client = data["client"]
             try:
-                await data["client"].sign_in(password=event.text.strip())
+                await client.sign_in(password=event.text.strip())
             except PasswordHashInvalidError:
                 await event.respond("Şifre yanlış, tekrar dene:")
                 return
             await finalize(event, data)
 
-        # ---- mesaj
         elif state == "message":
             ents = []
             for e in (event.message.entities or []):
                 d = entity_to_dict(e)
                 if d["_"] in ("MessageEntityTextUrl", "MessageEntityUrl"):
                     d.setdefault("url", "")
-                if d["_"] == "MessageEntityCustomEmoji":
-                    d["document_id"] = e.document_id
                 ents.append(d)
             CFG["message"]["text"] = event.text
             CFG["message"]["entities"] = ents
             save_cfg()
             STATE.pop(uid, None)
             emoji = sum(1 for d in ents if d["_"] == "MessageEntityCustomEmoji")
-            await event.respond(f"Mesaj kaydedildi. ({emoji} premium emoji yakalandı)")
+            await event.respond("Mesaj kaydedildi. ({} premium emoji yakalandı)".format(emoji))
             await panel(event)
 
-        # ---- süre
         elif state == "interval":
             try:
                 val = int(event.text.strip())
@@ -450,18 +463,17 @@ def register_handlers(bot):
                 await event.respond("Sayı gir:")
                 return
             if val < CFG["min_interval"]:
-                await event.respond(f"En az {CFG['min_interval']} dakika.")
+                await event.respond("En az {} dakika.".format(CFG["min_interval"]))
                 return
             CFG["interval_minutes"] = val
             save_cfg()
             STATE.pop(uid, None)
-            await event.respond(f"Süre {val} dakika olarak ayarlandı.")
+            await event.respond("Süre {} dakika olarak ayarlandı.".format(val))
             await panel(event)
 
-        # ---- kara liste
         elif state == "blacklist":
             chat_id = None
-            if event.message.forward and event.message.forward.chat_id:
+            if event.message.forward and getattr(event.message.forward, "chat_id", None):
                 chat_id = event.message.forward.chat_id
             elif event.text.lstrip("-").isdigit():
                 chat_id = int(event.text.strip())
@@ -476,7 +488,7 @@ def register_handlers(bot):
                 CFG["blacklist"].append(chat_id)
                 save_cfg()
             STATE.pop(uid, None)
-            await event.respond(f"{chat_id} kara listeye eklendi.")
+            await event.respond("{} kara listeye eklendi.".format(chat_id))
             await panel(event)
 
 
@@ -484,28 +496,32 @@ async def finalize(event, data):
     uid = event.sender_id
     client = data["client"]
     me = await client.get_me()
-    acc = Account(me.first_name or me.username or "hesap", data["phone"], client.session.save())
+    name = me.first_name or me.username or "hesap"
+    acc = Account(name, data["phone"], client.session.save())
     acc.client = client
     ACCOUNTS.append(acc)
     save_accounts()
     acc.task = asyncio.create_task(worker(acc))
     STATE.pop(uid, None)
     await event.respond(
-        f"✅ **{acc.name}** eklendi.\n"
-        f"Hesap {len(ACCOUNTS)}/{CFG['max_accounts']}.\n"
-        f"Premium: {'var' if me.premium else 'yok — premium emoji statik görünebilir'}"
+        "✅ **{}** eklendi.\nHesap {}/{}.\nPremium: {}".format(
+            name,
+            len(ACCOUNTS),
+            CFG["max_accounts"],
+            "var" if me.premium else "yok — premium emoji statik görünebilir",
+        )
     )
-    await notify(f"Yeni hesap bağlandı: {acc.name}")
+    await notify("Yeni hesap bağlandı: {}".format(name))
     await panel(event)
 
 
 # ---------------------------------------------------------------- main
 
 async def main():
+    global BOT
     if not CFG["api_id"] or not CFG["api_hash"] or not CFG["bot_token"]:
         raise SystemExit("config.json içinde api_id, api_hash ve bot_token doldurulmalı.")
 
-    global BOT
     BOT = TelegramClient(StringSession(), CFG["api_id"], CFG["api_hash"])
     await BOT.start(bot_token=CFG["bot_token"])
     register_handlers(BOT)
@@ -513,7 +529,9 @@ async def main():
     load_accounts()
     for acc in ACCOUNTS:
         try:
-            acc.client = TelegramClient(StringSession(acc.session), CFG["api_id"], CFG["api_hash"])
+            acc.client = TelegramClient(
+                StringSession(acc.session), CFG["api_id"], CFG["api_hash"]
+            )
             await acc.client.connect()
             if not await acc.client.is_user_authorized():
                 acc.enabled = False
