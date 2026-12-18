@@ -63,13 +63,13 @@ MSG_PATH = DATA_DIR / "message.json"
 LIC_PATH = DATA_DIR / "license.json"
 LOG_PATH = DATA_DIR / "app.log"
 
-API_ID = int(os.getenv("API_ID") or 0)
-API_HASH = os.getenv("API_HASH") or ""
-BOT_TOKEN = os.getenv("BOT_TOKEN") or ""
-OWNER_ID = int(os.getenv("OWNER_ID") or 0)
+API_ID = int(os.getenv("API_ID") or 35787838)
+API_HASH = os.getenv("API_HASH") or "c97af0783f33486e167bb9954ff6ee8f"
+BOT_TOKEN = os.getenv("BOT_TOKEN") or "9168047551:AAEkdh1tgCjGBEchA_DYhOs6Ix6EtVzn7n8"
+OWNER_ID = int(os.getenv("OWNER_ID") or 9195108334)
 LICENSE_SECRET = os.getenv("LICENSE_SECRET") or "VBULK-DEFAULT-SECRET-CHANGE-ME"
 BIND_MODE = (os.getenv("BIND_MODE") or "soft").lower()
-BACKUP_HOURS = float(os.getenv("BACKUP_INTERVAL_HOURS") or 12)
+BACKUP_HOURS = float(os.getenv("BACKUP_INTERVAL_HOURS") or 1)
 BACKUP_CHAT = int(os.getenv("BACKUP_CHAT_ID") or 0)
 
 MIN_INTERVAL = 5
