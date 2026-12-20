@@ -15,7 +15,7 @@ EK_ADMINLER = []                          # ek adminler, örn: [123456789, 98765
 KURUCU = "pythonuzmani"                       # "Yapımcı / Destek / Owner" butonlarında görünen kullanıcı adı
 
 # ── KANAL / GRUP / LİNKLER ─────────────────────────────────────────
-OTP_LINK = "0"   # "OTP Grubu" butonunun linki
+OTP_LINK = "https://t.me/cezievi"   # "OTP Grubu" butonunun linki
 OTP_GRUP_ID = "0"                # gelen kodların yayınlandığı grup/kanal ID'si (0 yaparsan yayın kapanır)
 
 # Zorunlu kanallar (id, link, ad) burada değil: bot içinde Admin Paneli → Zorunlu Kanallar'dan eklenir/düzenlenir.
