@@ -1,29 +1,46 @@
-"""@pythonuzmani | Railway üzerinde Telegram emoji satışı
+"""@pythonuzmani • Railway • Telegram kanal yedekli sürüm
 
-GitHub'a yalnızca Dockerfile ve main.py dosyalarını ana dizine yükle.
-Railway'de GitHub deposunu bağla, servise /data Volume ekle.
-Variables altında BOT_TOKEN ve ilk kurulum için KURULUM_KODU tanımla.
-KURULUM_KODU yalnızca senin bildiğin 12–64 harf/rakam, - veya _ içersin.
-Bu ayarları kodun içine yazma. İlk açılışta botunla özel sohbette
-/kur seçtiğinKod gönder. Sonrasında istersen KURULUM_KODU değerini kaldır.
-Kendi Telegram hesabında botu sadece satış sohbetlerine bağla.
-Aynı bot için tek çalışan örnek yeterli. Port veya web alanı gerekmez.
+GitHub deposunun ana dizinine main.py ve Dockerfile yükle. Tek kopya çalıştır.
+Railway Volume, web adresi veya özel başlangıç komutu gerekmez.
+Yedek kanalı
+  Telegram'da yalnızca bu bot için özel kanal aç. Başka üye, herkese açık
+  kullanıcı adı ve tartışma grubu ekleme. Botu gönderi yayınlama ve düzenleme
+  yetkileriyle yönetici yap. Kanalda "başlangıç" yaz ve mesajın bağlantısını
+  kopyala. Bu mesajı sabitleme. Davet bağlantısı kullanma.
+Railway Variables
+  BOT_TOKEN       BotFather anahtarı
+  YEDEK_KANAL     https://t.me/c/.../1 biçiminde mesaj bağlantısı veya -100… ID
+  BOT_DATA_KEY    En az 32 rastgele karakter. Bu anahtarı güvenle sakla.
+  KURULUM_KODU    İlk kurulum için farklı, tek kullanımlık 12–64 karakter.
+                  İngilizce harf, rakam, _ ve - kullanabilirsin.
+İlk çalıştırmada kanal sahibi olarak botuna özelden /kur ve boşlukla kodunu
+gönder. KURULUM_KODU değerini eşleşmeden sonra kaldırabilirsin. Şifreleme
+anahtarı olan BOT_DATA_KEY değerini Telegram'a ve GitHub'a yazma, değiştirme.
+Bu bot yalnızca kendi kanalına bağlı yedeği doğrular. Sabitlenmiş dosyayı
+silme, sabitlemeyi kaldırma veya başka bir mesajı sabitleme. Yeni sürüm
+eski Volume kayıtlarını kendiliğinden taşımaz.
 
+Siparişler bellekte işlenir. Her değişiklik grubundan sonra bir kanal belgesi
+şifrelenerek güncellenir. İki değişiklik arasında en az 3,1 saniye vardır.
+Bot yeniden başlarken en son doğrulanmış sabit kopyayı okur. Dosya bozuksa
+veya yanlış anahtar kullanıldıysa durur. Yükleme başarısızsa tekrar dener,
+bu sırada yeni işlemler bekler. Kalıcı disk olmadığı için beklenmedik
+kesintide en son yüklenmemiş değişiklikler kaybolabilir. Bu tek kopyadır,
+sürüm geçmişi sağlamaz. Dosya sınırı 18 MiB. Aktif satıştan önce test et.
+Hesabına gelen siparişler için Telegram'da botu satış sohbetlerine bağla.
+Yönetici komutu /yedek sabit belgeyi hemen yeniden yazmayı ister.
 Müşteri /siparis, /durum, /iptal, /paket, /terms, /privacy, /paysupport
 Yönetici /panel, /bekleyen, /yeniden KOD, /katman KOD, /esle KOD 2,3 5
 /esle için ilk liste isim, ikinci liste logo katmanları. Boş alan için -.
 Şekillere gömülü yazı ve logolar elle inceleme gerektirebilir.
 Satıştan önce örnek siparişle kontrol et. İade talepleri satıcıya gider.
 
-BOT_DATA_KEY isteğe bağlı, ilk başlatmadan önce belirlenebilen bağımsız
-veri anahtarıdır. Ayarlanmazsa şifreleme için BOT_TOKEN kullanılır.
-Şifreleme anahtarını kaybetmek kayıtları erişilemez hâle getirir.
 """
-import base64, gzip, hashlib, hmac, io, json, math, os, queue, re, secrets
+import base64, gzip, hashlib, hmac, io, json, math, os, re, secrets
 import sqlite3, sys, threading, time, unicodedata, zipfile
 import urllib.request as http
 import urllib.error as err
-from pathlib import Path
+from datetime import datetime, timezone, timedelta
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes
@@ -62,7 +79,12 @@ class Telegram:
             for k,v in params.items():
                 if not isinstance(v,str):v=compact(v).decode()
                 body.extend(f'--{b}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
-            body.extend(f'--{b}\r\nContent-Disposition: form-data; name="sticker"; filename="emoji.tgs"\r\nContent-Type: application/x-tgsticker\r\n\r\n'.encode())
+            if method in ("sendDocument","editMessageMedia"):
+                field = "document" if method=="sendDocument" else "backup"
+                filename, mime = BACKUP_NAME, "application/octet-stream"
+            else:
+                field, filename, mime = "sticker", "emoji.tgs", "application/x-tgsticker"
+            body.extend(f'--{b}\r\nContent-Disposition: form-data; name="{field}"; filename="{filename}"\r\nContent-Type: {mime}\r\n\r\n'.encode())
             body.extend(upload)
             body.extend(f"\r\n--{b}--\r\n".encode())
             typ="multipart/form-data; boundary="+b
@@ -71,7 +93,7 @@ class Telegram:
         req=http.Request(url,data=bytes(body),headers={"Content-Type":typ})
         try:
             try:
-                with http.build_opener(NoRedirect).open(req,timeout=35 if method=="getUpdates" else 15) as f:
+                with http.build_opener(NoRedirect).open(req,timeout=45 if method in ("getUpdates","sendDocument","editMessageMedia") else 15) as f:
                     obj=json.load(f)
             except err.HTTPError as e:
                 try:obj=json.load(e)
@@ -82,21 +104,22 @@ class Telegram:
             raise APIError(method,obj.get("error_code"),obj.get("parameters",{}).get("retry_after",0))
         return obj["result"]
 
-    def download(self,fid):
+    def download(self,fid,limit=MAX_FILE):
         info=self.call("getFile",file_id=fid)
         p=info.get("file_path","")
-        if not re.fullmatch(r"[A-Za-z0-9._/-]+",p) or ".." in p or info.get("file_size",0)>MAX_FILE:
-            raise Uyari("Dosya indirilemedi. En çok 2 MB gönderebilirsin.")
+        if not re.fullmatch(r"[A-Za-z0-9._/-]+",p) or ".." in p or info.get("file_size",0)>limit:
+            raise Uyari("Dosya indirilemedi veya boyut sınırını aşıyor.")
         try:
-            with http.build_opener(NoRedirect).open("https://api.telegram.org/file/bot"+self.token+"/"+p,timeout=15) as f:
-                data=f.read(MAX_FILE+1)
+            with http.build_opener(NoRedirect).open("https://api.telegram.org/file/bot"+self.token+"/"+p,timeout=45 if limit>MAX_FILE else 15) as f:
+                data=f.read(limit+1)
         except OSError:raise APIError("getFile") from None
-        if len(data)>MAX_FILE:raise Uyari("En çok 2 MB gönderebilirsin.")
+        if len(data)>limit:raise Uyari("Dosya boyut sınırını aşıyor.")
         return data
 
 class Vault:
     def __init__(self,path,secret):
         self.lock=threading.RLock()
+        self.generation=0
         self.con=sqlite3.connect(path,check_same_thread=False)
         self.con.execute("CREATE TABLE IF NOT EXISTS data (k TEXT PRIMARY KEY, body BLOB, expiry INTEGER)")
         material=HKDF(algorithm=hashes.SHA256(),length=64,salt=None,info=b"emoji-satis-v1").derive(secret.encode())
@@ -118,6 +141,7 @@ class Vault:
         data=nonce+self.aes.encrypt(nonce,compact(v),k.encode())
         with self.lock,self.con:
             self.con.execute("INSERT OR REPLACE INTO data VALUES (?,?,?)",(k,data,expiry))
+            if k != self.key("offset"): self.generation+=1
 
     def put(self,k,v,ttl=0):
         self.write(self.key(k),v,int(time.time()+ttl) if ttl else 0)
@@ -129,13 +153,201 @@ class Vault:
             return default if row is None else self.unpack(k,row[0])
 
     def drop(self,k):
-        with self.lock,self.con:self.con.execute("DELETE FROM data WHERE k=?",(self.key(k),))
+        with self.lock,self.con:
+            if self.con.execute("DELETE FROM data WHERE k=?",(self.key(k),)).rowcount:self.generation+=1
 
     def sweep(self):
-        with self.lock,self.con:self.con.execute("DELETE FROM data WHERE expiry>0 AND expiry<=?",(time.time(),))
+        with self.lock,self.con:
+            if self.con.execute("DELETE FROM data WHERE expiry>0 AND expiry<=?",(time.time(),)).rowcount:self.generation+=1
 
     def close(self):
         self.con.close()
+
+
+# Tek bir özel kanal mesajında doğrulanmış, şifreli yedek.
+BACKUP_LIMIT = 18 * 1024 * 1024
+UNPACK_LIMIT = 48 * 1024 * 1024
+BACKUP_FORMAT = b"EmojiSatis\x01"
+BACKUP_NAME = "emoji-satis.esb"
+
+
+class BackupFailure(Exception):
+    """Kalıcı kopyayı korumak için güncelleme tüketimini durdur."""
+
+
+def channel_id(raw):
+    value = raw.strip()
+    if re.fullmatch(r"-[0-9]{13,16}", value) and int(value) < -1_000_000_000_000:
+        return int(value)
+    match = re.fullmatch(r"(?:https?://)?t\.me/c/([1-9][0-9]{0,12})/[0-9]+(?:\?[^ ]*)?", value)
+    if match:
+        return -(1_000_000_000_000 + int(match.group(1)))
+    raise Uyari("YEDEK_KANAL için özel kanalın mesaj bağlantısını (https://t.me/c/…/…) veya -100… kimliğini kullan. Davet bağlantısı geçersiz.")
+
+
+class ChannelBackup:
+    def __init__(self, tg, db, bot_id, channel, secret):
+        self.tg, self.db = tg, db
+        self.bot_id, self.channel = bot_id, channel
+        self.aad = BACKUP_FORMAT + compact([bot_id, channel])
+        self.box = AESGCM(HKDF(algorithm=hashes.SHA256(), length=32, salt=None,
+                              info=self.aad).derive(secret.encode()))
+        self.message = None
+        self.file_uid = None
+        self.generation = -1
+        self.last_edit = 0.0
+        self.last_bytes = 0
+        self.force = False
+        self.uncertain = None
+
+    def current(self, check_rights=False):
+        channel = self.tg.call("getChat", chat_id=self.channel)
+        if (channel.get("id") != self.channel or channel.get("type") != "channel"
+                or channel.get("username") or channel.get("active_usernames")
+                or channel.get("linked_chat_id")):
+            raise BackupFailure("Yedek için herkese kapalı, tartışma grubu bağlı olmayan ayrı bir Telegram kanalı kullan.")
+        if check_rights:
+            rights = self.tg.call("getChatMember", chat_id=self.channel, user_id=self.bot_id)
+            if (rights.get("status") != "administrator" or not rights.get("can_post_messages")
+                    or not rights.get("can_edit_messages")):
+                raise BackupFailure("Botu yedek kanalında gönderi yayınlama ve düzenleme izinleriyle yönetici yap.")
+        return channel.get("pinned_message")
+
+    @staticmethod
+    def document(msg):
+        doc = (msg or {}).get("document") or {}
+        if not doc.get("file_id") or not doc.get("file_unique_id") or not msg.get("message_id"):
+            raise BackupFailure("Sabitlenmiş mesajda geçerli bir yedek belgesi yok. Başka hiçbir mesaj değiştirilmedi.")
+        if doc.get("file_size", 0) > BACKUP_LIMIT:
+            raise BackupFailure("Kanal yedeği 18 MB sınırını aşıyor.")
+        return doc
+
+    def encode(self):
+        # Telegram'a ham SQLite dosyası, Telegram anahtarı veya kurulum kodu gönderilmez.
+        with self.db.lock:
+            now = int(time.time())
+            rows = [[k, self.db.unpack(k, body), expiry] for k, body, expiry in
+                    self.db.con.execute("SELECT k,body,expiry FROM data WHERE k!='check' AND (expiry=0 OR expiry>?) ORDER BY k", (now,))]
+            raw = compact({"v": 1, "ts": now, "rows": rows})
+        if len(raw) > UNPACK_LIMIT:
+            raise BackupFailure("Kayıtlar tek yedek için çok büyük. Önceki yedek korunuyor.")
+        nonce = os.urandom(12)
+        out = BACKUP_FORMAT + nonce + self.box.encrypt(nonce, gzip.compress(raw, compresslevel=3, mtime=0), self.aad)
+        if len(out) > BACKUP_LIMIT:
+            raise BackupFailure("Şifreli yedek 18 MB sınırını aştı. Önceki yedek korunuyor.")
+        return out
+
+    def decode(self, data):
+        try:
+            n = len(BACKUP_FORMAT)
+            if len(data) > BACKUP_LIMIT or not data.startswith(BACKUP_FORMAT):
+                raise ValueError()
+            packed = self.box.decrypt(data[n:n+12], data[n+12:], self.aad)
+            with gzip.GzipFile(fileobj=io.BytesIO(packed)) as z:
+                raw = z.read(UNPACK_LIMIT + 1)
+            if len(raw) > UNPACK_LIMIT:
+                raise ValueError()
+            obj = json.loads(raw)
+            if obj.get("v") != 1 or not isinstance(obj.get("rows"), list):
+                raise ValueError()
+            rows = {}
+            for k, value, expiry in obj["rows"]:
+                if not re.fullmatch("[a-f0-9]{64}", k) or k in rows or type(expiry) is not int or expiry < 0:
+                    raise ValueError()
+                rows[k] = (value, expiry)
+            owner, exp = rows[self.db.key("owner")]
+            if type(owner) is not int or owner <= 0 or exp != 0:
+                raise ValueError()
+            return rows
+        except Exception:
+            raise BackupFailure("Yedek doğrulanamadı. BOT_DATA_KEY, bot kimliği ve sabitlenmiş dosyayı kontrol et. Üzerine yazılmadı.") from None
+
+    def restore(self):
+        msg = self.current(check_rights=True)
+        if not msg:
+            return False
+        doc = self.document(msg)
+        data = self.tg.download(doc["file_id"], limit=BACKUP_LIMIT)
+        rows = self.decode(data)
+        if self.db.get("owner") is not None:
+            raise BackupFailure("Dolu oturumun üzerine yedek yüklenemez.")
+        for key, (value, expiry) in rows.items():
+            self.db.write(key, value, expiry)
+        self.message, self.file_uid = msg["message_id"], doc["file_unique_id"]
+        self.last_bytes = len(data)
+        self.generation = self.db.generation
+        self.db.sweep()
+        return True
+
+    def caption(self):
+        stamp = datetime.now(timezone(timedelta(hours=3))).strftime("%d.%m.%Y • %H:%M:%S")
+        return "🔐 Emoji satış yedeği\n" + stamp + " (Türkiye)\nBu dosyayı silme ve sabitlemeyi kaldırma."
+
+    def mark(self, msg, size, generation):
+        doc = self.document(msg)
+        self.message = msg["message_id"]
+        self.file_uid = doc["file_unique_id"]
+        self.generation = generation
+        self.last_edit = time.monotonic()
+        self.last_bytes = size
+        self.uncertain = None
+        self.force = False
+
+    def initialize(self):
+        if self.message or not self.db.get("owner") or self.current(check_rights=True):
+            raise BackupFailure("İlk yedek için boş sabitleme alanı ve doğrulanmış yönetici gerekiyor.")
+        generation = self.db.generation
+        data = self.encode()
+        msg = self.tg.call("sendDocument", chat_id=self.channel, disable_notification=True,
+                           disable_content_type_detection=True, upload=data, caption=self.caption())
+        self.document(msg)
+        try:
+            self.tg.call("pinChatMessage", chat_id=self.channel, message_id=msg["message_id"], disable_notification=True)
+            pinned = self.current()
+            if not pinned or pinned.get("message_id") != msg["message_id"]:
+                raise BackupFailure("Yedek mesajının sabitlendiği doğrulanamadı.")
+            doc = self.document(pinned)
+            if self.tg.download(doc["file_id"], limit=BACKUP_LIMIT) != data:
+                raise BackupFailure("İlk yedek indirme denetimi başarısız.")
+        except Exception:
+            raise BackupFailure("İlk yedek gönderildi. Kanalda doğru yedek mesajını sabitle, bot izinlerini kontrol et ve yeniden başlat.") from None
+        self.mark(pinned, len(data), generation)
+
+    def changed(self):
+        return self.force or self.db.generation != self.generation
+
+    def sync(self):
+        if not self.changed():
+            return False
+        if not self.message:
+            raise BackupFailure("Kanal yedeği oluşturulmadan kayıt yazılamaz.")
+        pause = self.last_edit + 3.1 - time.monotonic()
+        if pause > 0:
+            time.sleep(pause)
+        pinned = self.current()
+        if not pinned or pinned.get("message_id") != self.message:
+            raise BackupFailure("Yedek sabitlemesi değişmiş. Eski yedeği yeniden sabitle. Başka bir mesajın üzerine yazılmadı.")
+        doc = self.document(pinned)
+        if doc["file_unique_id"] != self.file_uid:
+            if self.uncertain:
+                previous, version = self.uncertain
+                actual = self.tg.download(doc["file_id"], limit=BACKUP_LIMIT)
+                if actual == previous:
+                    self.mark(pinned, len(previous), version)
+                    return True
+            raise BackupFailure("Kanal dosyası dışarıdan değişti. Aynı bot için yalnızca bir servis çalıştır. Uzak kayıt korunuyor.")
+        version = self.db.generation
+        data = self.encode()
+        media = {"type":"document", "media":"attach://backup", "caption":self.caption(),
+                 "disable_content_type_detection":True}
+        self.uncertain = (data, version)
+        result = self.tg.call("editMessageMedia", chat_id=self.channel, message_id=self.message,
+                              media=media, upload=data)
+        if not isinstance(result, dict) or result.get("message_id") != self.message:
+            raise BackupFailure("Telegram doğru yedek mesajının güncellendiğini doğrulamadı.")
+        self.mark(result, len(data), version)
+        return True
+
 
 
 # TGS animasyonları
@@ -408,7 +620,7 @@ TERMS=("Hareketli özel emoji başına 200 ⭐. Paket adı Telegram adını ve @
        "Sipariş desteğini satıcı verir.")
 PRIVACY=("Bu otomatik asistan yalnızca sipariş için gönderilen dosyaları Telegram üzerinden alır. "
          "Taslaklar son işlemden itibaren 24 saat, ödenen siparişin kullanıcı kimliği, işlem kaydı ve bağlantısı destek için 30 gün şifreli tutulur. "
-         "Sunucudaki taslak için /iptal, diğer veriler ve yayımlanan paket için @pythonuzmani. Telegram'daki dosyalar ve paketler ayrıca kalabilir.")
+         "Kesintilerden sonra geri yüklemek için siparişler satıcının özel Telegram kanalında şifreli olarak yedeklenir. Taslağı kapatmak için /iptal, diğer veriler ve yayımlanan paket için @pythonuzmani. Telegram'daki dosyalar ve paketler ayrıca kalabilir.")
 HELP="Sipariş ve ödeme desteği için @pythonuzmani ile iletişime geç. Sipariş kodunu paylaşabilirsin. Giriş kodu veya şifre gönderme."
 ASK_FILE="Hareketli özel emojiyi tek başına veya bir TGS, JSON ya da tek animasyonlu ZIP dosyası olarak gönder."
 def fold(text):
@@ -444,7 +656,8 @@ def enc(data):return base64.b64encode(data).decode("ascii")
 def dec(data):return base64.b64decode(data)
 
 class Shop:
-    def __init__(self,tg,db,username,owner):
+    def __init__(self,tg,db,username,owner,backup=None):
+        self.backup=backup
         self.tg=tg;self.db=db;self.username=username;self.owner=owner
         self.lock=threading.RLock()
 
@@ -512,6 +725,7 @@ class Shop:
             if e.code!=400:raise
             self.manual(s,a);return
         s["candidate"]=file["file_id"]
+        s.pop("logo",None)
         s["step"]="preview";self.save(s)
         i=len(s["items"])+1
         self.tell(s,f"Önizleme {i}/{s['count']} • ÖRNEK işareti teslimde kalkacak.\n"
@@ -534,6 +748,7 @@ class Shop:
             link=self.tg.call("createInvoiceLink",title="Kişiye özel emoji",description=f"{s['count']} hareketli emoji • {s['title']}",
                               payload=s["id"],currency="XTR",provider_token="",prices=[{"label":"Emoji paketi","amount":s["amount"]}])
             s.update(step="invoice",invoice=link);self.save(s)
+            save_pending(self)
         self.tell(s,f"Sipariş {s['id']} • {s['amount']} ⭐\nÖdeme bağlantın\n{s['invoice']}\nTelegram ödemeyi doğruladığında paket bağlantın gelecek.")
 
     @staticmethod
@@ -587,6 +802,7 @@ class Shop:
                         s["created"]=True
                 if not s.get("created"):
                     s["creating"]=True;self.save(s)
+                    save_pending(self)
                     self.tg.call("createNewStickerSet",user_id=self.owner,name=key,title=s["title"],sticker_type="custom_emoji",
                                  stickers=[{"sticker":f,"format":"animated","emoji_list":["✨"]} for f in s["items"]])
                 s["link"]="https://t.me/addemoji/"+key
@@ -621,9 +837,13 @@ class Shop:
 
     def management(self,text):
         cmd,*args=text.split()
+        if cmd=="/yedek":
+            if self.backup:self.backup.force=True
+            else:self.admin("Kanal yedeği yapılandırılmadı.")
+            return
         if cmd=="/panel":
             self.admin("İşletme bağlantısı "+("açık" if self.db.get("business") else "kapalı")+
-                       f". Emoji {PRICE} ⭐. Bekleyen teslim sorgusu /bekleyen. Şablon /katman KOD ve /esle KOD 2,3 5. Tekrar /yeniden KOD.")
+                       f". Emoji {PRICE} ⭐. Kanal yedeğini yenile /yedek. Bekleyen teslim sorgusu /bekleyen. Şablon /katman KOD ve /esle KOD 2,3 5. Tekrar /yeniden KOD.")
             return
         if cmd=="/bekleyen":
             ids=[k for k in self.db.get("pending",[]) if self.db.get("order:"+k,{}).get("step")=="paid"]
@@ -666,7 +886,7 @@ class Shop:
         cmd=fold(text)
         if cmd.startswith("/kur "):return
         say=lambda t:self.say(uid,biz,t)
-        if uid==self.owner and not biz and cmd.split(" ")[0] in ("/panel","/bekleyen","/katman","/esle","/yeniden"):
+        if uid==self.owner and not biz and cmd.split(" ")[0] in ("/panel","/bekleyen","/katman","/esle","/yeniden","/yedek"):
             self.management(text);return
         if cmd in ("/support","/paysupport","/destek"):say(HELP);return
         if cmd in ("/privacy","/gizlilik"):say(PRIVACY);return
@@ -768,7 +988,7 @@ class Shop:
 TYPES = ["message", "business_connection", "business_message", "pre_checkout_query"]
 
 
-def pairing(tg, db, username):
+def pairing(tg, db, username, backup=None):
     owner = db.get("owner")
     if owner:
         return owner
@@ -786,103 +1006,122 @@ def pairing(tg, db, username):
             ok = (uid and not user.get("is_bot") and chat.get("type") == "private"
                   and uid == chat.get("id") and not m.get("forward_origin")
                   and hmac.compare_digest(m.get("text", "").strip().encode(), ("/kur " + code).encode()))
+            if m.get("successful_payment") and backup:
+                raise BackupFailure("Bekleyen ödeme var ancak eski yedek bulunamadı. Önce eski sabit yedeği geri getir.")
+            if ok and backup:
+                member=tg.call("getChatMember",chat_id=backup.channel,user_id=uid)
+                ok=member.get("status") in ("creator","administrator")
             if ok:
                 db.put("owner", uid)
                 db.put("offset", up["update_id"] + 1)
-                tg.call("sendMessage", chat_id=uid, text="Yönetici eşleşti. Telegram ayarlarından satış sohbetlerini bağla ve yanıt yetkisi ver. Durum için /panel. Kurulum mesajını silebilirsin.")
+                if not backup:tg.call("sendMessage", chat_id=uid, text="Yönetici eşleşti. Telegram ayarlarından satış sohbetlerini bağla ve yanıt yetkisi ver. Durum için /panel. Kurulum mesajını silebilirsin.")
                 return uid
             db.put("offset", up["update_id"] + 1)
 
 
-def poll(shop):
-    tg,db=shop.tg,shop.db
-    work=queue.Queue(maxsize=200)
-    def worker():
-        while True:
-            try:
-                try:up=work.get(timeout=3)
-                except queue.Empty:
-                    shop.retry();continue
+def save_pending(shop):
+    """Yeni bir offset ile Telegram'a dönmeden önce kayıt değişikliklerini koru."""
+    target = shop.backup
+    if not target:
+        return
+    manual = target.force
+    failures = 0
+    while target.changed():
+        try:
+            target.sync()
+        except (APIError, BackupFailure, Uyari, OSError) as ex:
+            failures += 1
+            if failures == 1:
+                reason = str(ex) if isinstance(ex, (APIError,BackupFailure,Uyari)) else "Ağ sorunu"
+                warn = "Kanal yedeği güncellenemedi. Yeni işlemler bekliyor. " + reason
+                print(warn, flush=True)
+                shop.admin(warn)
+            time.sleep(max(getattr(ex,"delay",0), min(60, 3 * 2**min(5,failures-1))))
+    if failures:
+        shop.admin("Yedek bağlantısı düzeldi. Sipariş işlemleri devam ediyor.")
+    if manual:
+        shop.admin(f"Şifreli kanal yedeği güncellendi • {target.last_bytes:,} bayt")
+
+
+def process_batch(shop, updates):
+    db = shop.db
+    # Telegram, sonraki getUpdates çağrısının offset değeriyle onay alır.
+    # Kanal kopyası yazılmadan sıradaki isteğe geçilmez.
+    for up in updates:
+        m = up.get("message") or up.get("business_message") or {}
+        try:
+            shop.handle(up)
+        except APIError as exc:
+            print(str(exc), flush=True)
+            if m.get("successful_payment"):
+                raise
+            if m and exc.code not in (403,429) and "chat" in m:
                 try:
-                    shop.handle(up)
-                    if up.get("message",{}).get("successful_payment"):
-                        db.drop("receipt:"+str(up["update_id"]))
-                except APIError as e:
-                    print(str(e),flush=True)
-                    m=up.get("business_message") or up.get("message",{})
-                    if m and not m.get("successful_payment") and e.code not in (403,429):
-                        try:shop.say(m["chat"]["id"],m.get("business_connection_id"),"İşlem tamamlanamadı. /durum yaz veya kısa süre sonra tekrar dene.")
-                        except APIError:pass
-                finally:work.task_done()
-            except Exception as exc:
-                print("İşlem sorunu:",type(exc).__name__,flush=True)
-    # Doğrulanmış tahsilatlar, long polling ile alındığı anda kalıcı kuyruğa yazılır.
-    def process_payments():
-        for ref in db.get("receipts",[]):
-            payment=db.get(ref)
-            if payment:work.put(payment)
-    threading.Thread(target=worker,daemon=True).start()
-    process_payments()
-    last=0
+                    shop.say(m["chat"]["id"],m.get("business_connection_id"),
+                             "İşlemi kontrol etmek için /durum yaz veya kısa süre sonra tekrar dene.")
+                except APIError:
+                    pass
+        except Exception as exc:
+            print("Güncelleme işlenemedi",type(exc).__name__,flush=True)
+            if m.get("successful_payment"):
+                raise
+        db.put("offset", up["update_id"]+1)
+    save_pending(shop)
+
+
+def poll(shop):
+    tg, db = shop.tg, shop.db
+    last_sweep = last_retry = 0
     while True:
         try:
-            if time.time()-last>300:
+            now = time.monotonic()
+            if now-last_sweep >= 120:
                 db.sweep()
-                db.put("receipts",[r for r in db.get("receipts",[]) if db.get(r)],30*DAY)
-                last=time.time()
-            updates=tg.call("getUpdates",offset=db.get("offset",0),timeout=20,allowed_updates=TYPES,limit=50)
-            for up in updates:
-                if up.get("pre_checkout_query"):
-                    shop.checkout(up["pre_checkout_query"])
-                else:
-                    if up.get("message",{}).get("successful_payment"):
-                        ref="receipt:"+str(up["update_id"])
-                        db.put(ref,up,30*DAY)
-                        db.put("receipts",list(set(db.get("receipts",[])+[ref])),30*DAY)
-                    work.put(up)
-                db.put("offset",up["update_id"]+1)
-        except APIError as e:
-            if e.code in (401,409):
-                raise Uyari("Anahtar geçersiz veya bot başka yerde çalışıyor. İkinci kopyayı durdur.") from None
-            if e.code==400 and "answerPreCheckoutQuery" in str(e):
-                db.put("offset",up["update_id"]+1)
-            print(str(e),flush=True)
-            time.sleep(max(2,e.delay))
-
-def storage():
-    mount = os.getenv("RAILWAY_VOLUME_MOUNT_PATH")
-    if os.getenv("RAILWAY_PROJECT_ID") and not mount:
-        raise Uyari("Siparişleri korumak için bu servise /data yolunda bir Railway Volume bağla ve yeniden dağıt.")
-    root = Path(mount or os.getenv("DATA_DIR", "/data")) / "emoji-satis"
-    root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    # Railway diskini bağladıktan sonra yalnızca uygulama dizinini yetkilendir.
-    if hasattr(os, "geteuid") and os.geteuid() == 0:
-        os.chown(root, 10001, 10001)
-        os.setgroups([])
-        os.setgid(10001)
-        os.setuid(10001)
-    if not os.access(root, os.W_OK | os.X_OK):
-        raise Uyari("Veri dizinine yazılamıyor. Volume izinlerini kontrol et.")
-    return root
+                last_sweep = now
+            if now-last_retry >= 8:
+                shop.retry()
+                last_retry = now
+            save_pending(shop)
+            updates = tg.call("getUpdates", offset=db.get("offset",0), timeout=10,
+                              allowed_updates=TYPES, limit=20)
+            process_batch(shop, updates)
+        except APIError as exc:
+            if exc.code in (401,409):
+                raise Uyari("Anahtar geçersiz veya aynı bot birden çok yerde çalışıyor.") from None
+            print(str(exc), flush=True)
+            time.sleep(max(3,exc.delay))
 
 
 def main():
-    os.umask(0o077)
-    token = os.getenv("BOT_TOKEN", "").strip()
+    token = os.getenv("BOT_TOKEN","").strip()
     if not token:
         raise Uyari("Railway Variables bölümüne BOT_TOKEN ekle.")
-    root = storage()
+    channel = channel_id(os.getenv("YEDEK_KANAL",""))
+    secret = os.getenv("BOT_DATA_KEY","").strip()
+    if len(secret)<32 or secret==token or secret==os.getenv("KURULUM_KODU","").strip():
+        raise Uyari("BOT_DATA_KEY için bot anahtarından ve kurulum kodundan farklı, en az 32 karakterlik rastgele bir gizli değer belirle.")
     tg = Telegram(token)
     me = tg.call("getMe")
-    print("Bot doğrulandı: @" + me["username"], flush=True)
+    print("Bot doğrulandı: @"+me["username"],flush=True)
     if not me.get("can_connect_to_business"):
-        print("BotFather ayarlarında Secretary Mode / Business Mode seçeneğini aç. Şimdilik sadece doğrudan bot mesajları kullanılabilir.")
+        print("İşletme sohbetleri için BotFather'da Secretary Mode / Business Mode seçeneğini aç.")
     if tg.call("getWebhookInfo").get("url"):
-        raise Uyari("Botta başka bir webhook var. Mevcut bağlantıya dokunulmadı. Ayrı bir satış botu kullan.")
-    db = Vault(root / (str(me["id"]) + ".sqlite3"), os.getenv("BOT_DATA_KEY") or token)
-    owner = pairing(tg, db, me["username"])
-    print("Bot hazır. Telegram üzerinden /siparis ile başla.", flush=True)
-    poll(Shop(tg, db, me["username"], owner))
+        raise Uyari("Etkin webhook bulundu. Mevcut bağlantıya dokunulmadı. Ayrı bir satış botu kullan.")
+    db = Vault(":memory:",secret)
+    target = ChannelBackup(tg,db,me["id"],channel,secret)
+    loaded = target.restore()
+    if not loaded and not os.getenv("KURULUM_KODU","").strip():
+        raise BackupFailure("Sabit yedek yok. Önceki yedeği yeniden sabitle. Sadece ilk kurulumda KURULUM_KODU ekle.")
+    owner = pairing(tg,db,me["username"],target)
+    if not loaded:
+        target.initialize()
+        tg.call("sendMessage",chat_id=owner,text="Yönetici eşleşti. Şifreli yedek kanala sabitlendi. Kurulum mesajını silip Railway'den KURULUM_KODU değerini kaldırabilirsin. /panel • /yedek")
+    else:
+        print("Kanal yedeği doğrulandı ve kayıtlar belleğe yüklendi.",flush=True)
+    shop = Shop(tg,db,me["username"],owner,backup=target)
+    print("Bot hazır. Telegram üzerinden /siparis ile başla.",flush=True)
+    poll(shop)
+
 
 
 # DejaVu Sans Bold vektör konturları. Yalnızca sıkıştırılmış JSON verisi.
@@ -1070,6 +1309,6 @@ ABC = json.loads(gzip.decompress(base64.b64decode(
 
 if __name__=="__main__":
     try:main()
-    except (Uyari,APIError) as exc:print(exc);sys.exit(1)
+    except (Uyari,APIError,BackupFailure) as exc:print(exc);sys.exit(1)
     except KeyboardInterrupt:print("Durduruldu.")
     except Exception as exc:print("Başlatma sorunu:",type(exc).__name__);sys.exit(1)
